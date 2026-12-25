@@ -67,6 +67,26 @@ signals:
 };
 ViewModel* ViewModel::instance=nullptr;
 bool ViewModel::withGames=false;
+// A plain Sunshine host: no collections, installs or start screen.
+class FakeLibrary : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool available READ no CONSTANT)
+    Q_PROPERTY(bool installAvailable READ no CONSTANT)
+    Q_PROPERTY(int homeAppId READ zero CONSTANT)
+    Q_PROPERTY(bool homeIdle READ no CONSTANT)
+    Q_PROPERTY(QString runningGame READ nothing CONSTANT)
+    Q_PROPERTY(QVariantList collections READ none CONSTANT)
+public:
+    bool no() const { return false; }
+    int zero() const { return 0; }
+    QString nothing() const { return {}; }
+    QVariantList none() const { return {}; }
+    Q_INVOKABLE void initialize(QObject*, const QString&) {}
+    Q_INVOKABLE void refresh() {}
+signals:
+    void libraryChanged();
+    void supportChanged();
+};
 class FakeNavigation : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString inputMethod MEMBER inputMethod CONSTANT)
@@ -81,6 +101,8 @@ public:
 };
 class FakePreferences : public QObject {
     Q_OBJECT
+    // No picture choice, so launching leaves the stream settings alone.
+    Q_PROPERTY(int uiPictureMode READ pictureMode CONSTANT)
     Q_PROPERTY(bool uiReducedMotion READ reduced CONSTANT)
     Q_PROPERTY(int width READ width CONSTANT)
     Q_PROPERTY(int height READ height CONSTANT)
@@ -88,6 +110,7 @@ class FakePreferences : public QObject {
     Q_PROPERTY(int bitrateKbps READ bitrate CONSTANT)
 public:
     bool reduced() const { return true; }
+    int pictureMode() const { return 0; }
     int width() const { return 1920; }
     int height() const { return 1080; }
     int fps() const { return 120; }
@@ -103,6 +126,7 @@ class PowerViewTest : public QObject {
     Q_OBJECT
     void load(QQmlApplicationEngine& engine, FakeNavigation& stack, bool games) {
         ViewModel::withGames=games;
+        engine.addImportPath(QStringLiteral(APP_VIEW_DIRECTORY)+"/../../tests/qml/console-mocks");
         engine.rootContext()->setContextProperty("stackView",&stack);
         const QUrl viewUrl=QUrl::fromLocalFile(QStringLiteral(APP_VIEW_DIRECTORY)+"/");
         QByteArray wrapper="import QtQuick 2.9\nimport QtQuick.Controls 2.5\nimport \""+viewUrl.toEncoded()+"\" as Views\nApplicationWindow { visible:true; width:1280; height:600; Views.AppView { objectName:\"Gaming PC\"; anchors.fill:parent; computerIndex:0; hostUuid:\"test-host\"; showGames:true; showHiddenGames:false } }";
@@ -114,6 +138,7 @@ private slots:
         QGuiApplication::setFont(QFont("Inter"));
         qmlRegisterType<ViewModel>("AppModel",1,0,"AppModel");
         qmlRegisterType<RecentAppsModel>("AppModel",1,0,"RecentAppsModel");
+        qmlRegisterType<FakeLibrary>("AppModel",1,0,"CompanionLibrary");
         qmlRegisterSingletonType<FakePreferences>("StreamingPreferences",1,0,"StreamingPreferences",[](QQmlEngine*,QJSEngine*)->QObject* { return new FakePreferences; });
         qmlRegisterSingletonType<FakeNavigation>("ComputerManager",1,0,"ComputerManager",[](QQmlEngine*,QJSEngine*)->QObject* { return new FakeNavigation; });
         qmlRegisterSingletonType<FakeNavigation>("SdlGamepadKeyNavigation",1,0,"SdlGamepadKeyNavigation",[](QQmlEngine*,QJSEngine*)->QObject* { return new FakeNavigation; });

@@ -517,6 +517,9 @@ void OverlayManager::setStatusMessage(StatusSource source, const std::string& te
         const auto& host = m_StatusMessages[static_cast<int>(StatusSource::HostLaunch)];
         if (!combined.empty() && !host.empty()) combined += "\n\n";
         combined += host;
+        // An answer to something the user just pressed goes above the rest.
+        const auto& notice = m_StatusMessages[static_cast<int>(StatusSource::Notice)];
+        if (!notice.empty()) combined = combined.empty() ? notice : notice + "\n\n" + combined;
         auto& overlay = m_Overlays[OverlayStatusUpdate];
         if (combined == overlay.text && overlay.enabled == !combined.empty()) return;
         SDL_utf8strlcpy(overlay.text, combined.c_str(), sizeof(overlay.text));

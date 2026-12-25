@@ -10,6 +10,22 @@ You can follow development on our [Discord server](https://moonlight-stream.org/
  [![Downloads](https://img.shields.io/github/downloads/moonlight-stream/moonlight-qt/total)](https://github.com/moonlight-stream/moonlight-qt/releases)
  [![Translation Status](https://hosted.weblate.org/widgets/moonlight/-/moonlight-qt/svg-badge.svg)](https://hosted.weblate.org/projects/moonlight/moonlight-qt/)
 
+## GameServer Companion
+
+This fork is the client for GameServer. Connect opens the PC first, and games are
+chosen on GameServer's start screen inside the stream, so changing games does not
+end it. Settings start as a short list in plain language; "Show advanced
+settings" opens every Moonlight option. With a GameServer host the library also
+shows Steam and GameServer collections and can install games. The two apps talk
+through GameServer's [Home API](docs/companion-api.md). A plain Sunshine host works
+without any of it.
+
+| During a stream | Keyboard | Controller |
+| --- | --- | --- |
+| Open GameServer to change games (Xbox Game Bar on other hosts) | Ctrl+Alt+Shift+H | Select+L1+R1+A |
+| Open Xbox Game Bar | Ctrl+Alt+Shift+G | Select+L1+R1+B |
+| Disconnect | Ctrl+Alt+Shift+Q | Start+Select+L1+R1 |
+
 ## Features
  - Hardware accelerated video decoding on Windows, Mac, and Linux
  - H.264, HEVC, and AV1 codec support (AV1 requires Sunshine and a supported host GPU)

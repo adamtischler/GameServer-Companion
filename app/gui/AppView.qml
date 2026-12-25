@@ -9,6 +9,7 @@ import ComputerManager 1.0
 import SdlGamepadKeyNavigation 1.0
 import "ConsoleStyle.js" as Style
 import "PopupFocus.js" as PopupFocus
+import "StreamQuality.js" as StreamQuality
 
 FocusScope {
     id: appPage
@@ -32,7 +33,7 @@ FocusScope {
     readonly property bool desktopLibrary: !!Window.window && Window.window.desktopBrowsing === true
     readonly property real browserMargin: desktopLibrary ? 24 : Style.px(64, Window.window)
     readonly property real shelfHeight: Math.max(Style.px(100, Window.window), Math.min(Style.px(SystemProperties.isGamescopeSession ? 332 : 196, Window.window),
-        Math.floor((shelfScroll.height - recentHeading.height - libraryHeading.height - shelfRows.spacing -
+        Math.floor((shelfScroll.height - recentHeading.height - libraryHeading.height - shelfRows.spacing - (chips.visible ? chips.height + libraryRow.spacing : 0) -
                     recentRow.spacing - libraryRow.spacing - (appPage.recentCount ? 0 : recentEmpty.height + recentRow.spacing)) /
                    (appPage.recentCount ? 2 : 1))))
     property bool recentRowActive: false
@@ -46,6 +47,53 @@ FocusScope {
     onHostUuidChanged: refreshVideoOverrides()
     property AppModel appModel: AppModel { includeHostActions: false }
     property RecentAppsModel recentModel: RecentAppsModel { sourceModel: appPage.appModel }
+    // Steam collections and the user's own, kept by GameServer on the PC.
+    property CompanionLibrary library: CompanionLibrary { }
+    property RecentAppsModel collectionModel: RecentAppsModel { sourceModel: appPage.appModel }
+    property string collectionId: ""
+    property var collections: []
+    readonly property string collectionName: {
+        for (var i = 0; i < collections.length; ++i) if (collections[i].id === collectionId) return collections[i].name
+        return ""
+    }
+    // Only offer collections that have something to play.
+    function refreshCollections() {
+        var result = [], known = library.collections, current = null
+        for (var i = 0; i < known.length; ++i) {
+            var playable = 0
+            for (var j = 0; j < known[i].appIds.length; ++j)
+                if (appModel.indexOfApp(known[i].appIds[j]) >= 0) ++playable
+            if (!playable) continue
+            result.push({ id: known[i].id, name: known[i].name, count: playable })
+            if (known[i].id === collectionId) current = known[i]
+        }
+        // Replacing an identical list would lose the user's place in it.
+        if (JSON.stringify(result) !== JSON.stringify(collections)) collections = result
+        if (current) collectionModel.appIds = current.appIds
+        else if (collectionId) chooseCollection("")
+    }
+    function chooseCollection(id) {
+        var wanted = selectedAppId
+        for (var i = 0; i < library.collections.length; ++i)
+            if (library.collections[i].id === id) collectionModel.appIds = library.collections[i].appIds
+        shelf.modelChanging = true
+        collectionId = id
+        shelf.restoreSelection(wanted)
+    }
+    function openInstallGames() {
+        stackView.push(Qt.resolvedUrl("InstallGames.qml"), { "library": library, "hostName": objectName })
+    }
+    Timer {
+        // Pick up collections edited in Steam or on the PC while this is open.
+        interval: 30000; repeat: true
+        running: appPage.activated && appPage.library.available
+        onTriggered: appPage.library.refresh()
+    }
+    Connections {
+        target: appPage.library
+        function onLibraryChanged() { appPage.refreshCollections() }
+        function onSupportChanged() { appPage.refreshCollections() }
+    }
     readonly property real uiScale: Style.windowScale(Window.window)
     // Invokable lookups have no model-change notification for a QML binding.
     // Catalogue rows can move independently of the selected Recent shelf item.
@@ -98,12 +146,16 @@ FocusScope {
         if (row < 0) return
         var runningId = appModel.getRunningAppId()
         if (runningId !== 0 && runningId !== selectedApp.appid) {
-            quitAppDialog.openFor(runningId, selectedApp.appid)
+            // The start screen has nothing to lose, but a game opened from it
+            // does, and the PC reports both as the same session.
+            if (runningId === library.homeAppId && library.homeIdle) quitAppDialog.replaceApp(runningId, selectedApp.appid)
+            else quitAppDialog.openFor(runningId, selectedApp.appid)
             return
         }
         showStream(row, runningId === selectedAppId, false)
     }
     function showStream(row, resume, replaceQuit) {
+        StreamQuality.apply(StreamingPreferences, SystemProperties)
         var session = appModel.createSessionForApp(row)
         if (!session) return false
         var app = appModel.get(row)
@@ -114,7 +166,8 @@ FocusScope {
             "artwork": showArtwork ? app.boxart : "",
             "artworkModel": showArtwork ? appModel : null,
             "appId": app.appid,
-            "session": session, "isResume": resume
+            "session": session, "isResume": resume,
+            "hostHasStartScreen": library.homeAppId > 0
         })
         if (replaceQuit) stackView.replace(stream)
         else stackView.push(stream)
@@ -126,6 +179,7 @@ FocusScope {
     }
     Component.onCompleted: {
         appModel.initialize(ComputerManager, computerIndex, showHiddenGames)
+        library.initialize(ComputerManager, hostUuid)
         refreshLibraryCount()
         recentModel.appIds = StreamingPreferences.recentUiApps(hostUuid)
         refreshRecentCount()
@@ -139,6 +193,7 @@ FocusScope {
     }
     StackView.onActivated: {
         activated = true
+        library.refresh()
         if (!PopupFocus.hasVisibleModal()) SdlGamepadKeyNavigation.setUiNavMode(false)
         restoreSelection()
         if (focusPlayAfterQuit) Qt.callLater(restoreQuitFocus)
@@ -152,13 +207,13 @@ FocusScope {
     }
     StackView.onDeactivating: activated = false
     onActiveFocusChanged: {
-        if (activeFocus && !activeShelf.activeFocus && !detailsExpanded) focusShelf(recentRowActive)
+        if (activeFocus && !activeShelf.activeFocus && !chips.activeFocus && !detailsExpanded) focusShelf(recentRowActive)
     }
     Connections {
         target: appPage.appModel
-        function onRowsInserted() { appPage.refreshLibraryCount() }
-        function onRowsRemoved() { appPage.refreshLibraryCount() }
-        function onModelReset() { appPage.refreshLibraryCount() }
+        function onRowsInserted() { appPage.refreshLibraryCount(); appPage.refreshCollections() }
+        function onRowsRemoved() { appPage.refreshLibraryCount(); appPage.refreshCollections() }
+        function onModelReset() { appPage.refreshLibraryCount(); appPage.refreshCollections() }
         function onComputerLost() { if (appPage.activated) stackView.pop(null) }
         function onHostSleepCompleted(error) {
             appPage.sleepPending = false
@@ -188,8 +243,9 @@ FocusScope {
         if (!detailsExpanded && visible && activeFocus) shelf.forceActiveFocus()
         updateSelection()
     }
-    readonly property string primaryVerb: !hasGames ? (emptySleepButton.activeFocus ? qsTr("Sleep PC") : qsTr("Choose PC")) : selectedApp.running ? qsTr("Resume") : qsTr("Play")
-    function primaryAction() { if (hasGames) launchSelected(); else if (emptySleepButton.activeFocus && emptySleepButton.enabled) sleepDialog.open(); else stackView.pop(null) }
+    readonly property string launchVerb: selectedApp.running ? qsTr("Resume") : qsTr("Play")
+    readonly property string primaryVerb: chips.activeFocus ? qsTr("Show") : !hasGames ? (emptySleepButton.activeFocus ? qsTr("Sleep PC") : emptyInstallButton.activeFocus ? qsTr("Get more games") : qsTr("Choose PC")) : launchVerb
+    function primaryAction() { if (chips.activeFocus) chips.choose(); else if (hasGames) launchSelected(); else if (emptyInstallButton.activeFocus) openInstallGames(); else if (emptySleepButton.activeFocus && emptySleepButton.enabled) sleepDialog.open(); else stackView.pop(null) }
     Keys.onMenuPressed: { if (detailsExpanded) collapseDetails(); else if (hasGames) expandDetails() }
     onHasGamesChanged: {
         if (!ready) return
@@ -228,12 +284,7 @@ FocusScope {
                 enabled: !!appPage.selectedAppId
                 primary: true
                 Layout.minimumWidth: Style.px(96, appPage.Window.window)
-                text: appPage.primaryVerb
-                background: Rectangle {
-                    color: libraryPlay.down ? "#28455f" : libraryPlay.hovered ? "#436887" : "#345673"
-                    radius: Style.px(6, appPage.Window.window)
-                    ConsoleFocus { focused: libraryPlay.activeFocus; radius: parent.radius }
-                }
+                text: appPage.launchVerb
                 onClicked: appPage.launchSelected()
             }
             ConsoleButton {
@@ -292,7 +343,7 @@ FocusScope {
                         onActiveFocusChanged: { if (activeFocus) Qt.callLater(appPage.revealShelf) }
 
                         onMoveUp: { if (typeof window !== "undefined") window.focusNavigation() }
-                        onMoveDown: appPage.focusShelf(false)
+                        onMoveDown: if (chips.visible) chips.forceActiveFocus(); else appPage.focusShelf(false)
                         onPlayRequested: appPage.launchSelected()
                         onDetailsRequested: appPage.expandDetails()
                     }
@@ -303,7 +354,63 @@ FocusScope {
                     spacing: Style.px(4, appPage.Window.window)
                     ConsoleText {
                         x: appPage.browserMargin
-                        id: libraryHeading; role: "heading"; text: qsTr("All games · %1").arg(appPage.libraryCount)
+                        id: libraryHeading; role: "heading"; textFormat: Text.PlainText
+                        text: appPage.collectionName ? appPage.collectionName + " · " + shelf.count : qsTr("All games · %1").arg(appPage.libraryCount)
+                    }
+                    ListView {
+                        id: chips; objectName: "collectionChips"
+                        readonly property var entries: [{ id: "", name: qsTr("All games") }].concat(appPage.collections)
+                            .concat(appPage.library.installAvailable ? [{ install: true, name: qsTr("Get more games") }] : [])
+                        visible: entries.length > 1
+                        x: appPage.browserMargin; width: parent.width - 2 * x
+                        height: visible ? Style.px(52, appPage.Window.window) : 0
+                        orientation: ListView.Horizontal; spacing: Style.px(8, appPage.Window.window)
+                        clip: true; boundsBehavior: Flickable.StopAtBounds
+                        highlightMoveDuration: StreamingPreferences.uiReducedMotion ? 0 : 120
+                        activeFocusOnTab: true
+                        model: entries
+                        function choose() {
+                            var entry = entries[currentIndex]
+                            if (!entry) return
+                            if (entry.install) appPage.openInstallGames()
+                            else appPage.chooseCollection(entry.id)
+                        }
+                        // The list is rebuilt when a collection changes.
+                        onEntriesChanged: Qt.callLater(syncCurrent)
+                        onActiveFocusChanged: if (activeFocus) { appPage.recentRowActive = false; syncCurrent(); Qt.callLater(appPage.revealShelf) }
+                        function syncCurrent() {
+                            for (var i = 0; i < entries.length; ++i)
+                                if (!entries[i].install && entries[i].id === appPage.collectionId) currentIndex = i
+                        }
+                        Keys.onReturnPressed: choose()
+                        Keys.onEnterPressed: choose()
+                        Keys.onSpacePressed: choose()
+                        Keys.onUpPressed: {
+                            if (appPage.recentCount > 0) appPage.focusShelf(true)
+                            else if (typeof window !== "undefined") window.focusNavigation()
+                        }
+                        Keys.onDownPressed: appPage.focusShelf(false)
+                        delegate: Rectangle {
+                            readonly property bool chosen: !modelData.install && appPage.collectionId === modelData.id
+                            width: chipLabel.implicitWidth + Style.px(32, appPage.Window.window)
+                            height: Style.px(40, appPage.Window.window); radius: height / 2
+                            y: (chips.height - height) / 2
+                            color: chosen ? Style.text : chipMouse.containsMouse ? Style.raised : Style.surface
+                            border.width: chosen ? 0 : 1; border.color: Style.outline
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData.name
+                            Accessible.onPressAction: { chips.currentIndex = index; chips.choose() }
+                            ConsoleText {
+                                id: chipLabel; anchors.centerIn: parent; role: "secondary"; textFormat: Text.PlainText
+                                color: parent.chosen ? Style.background : Style.text
+                                text: modelData.install ? "+  " + modelData.name : modelData.count ? modelData.name + "  " + modelData.count : modelData.name
+                            }
+                            ConsoleFocus { focused: chips.activeFocus && chips.currentIndex === index; radius: parent.radius }
+                            MouseArea {
+                                id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: { chips.forceActiveFocus(); chips.currentIndex = index; chips.choose() }
+                            }
+                        }
                     }
                     GameShelf {
                         id: shelf; objectName: "gameShelf"
@@ -311,8 +418,8 @@ FocusScope {
                         wrapGames: appPage.desktopLibrary
                         x: wrapGames ? appPage.browserMargin : 0
                         width: wrapGames ? parent.width - 2 * x + spacing : parent.width
-                        height: wrapGames ? Math.max(1, shelfScroll.height - libraryRow.y - libraryHeading.height - libraryRow.spacing) : appPage.shelfHeight
-                        model: appPage.appModel
+                        height: wrapGames ? Math.max(1, shelfScroll.height - libraryRow.y - libraryHeading.height - libraryRow.spacing - (chips.visible ? chips.height + libraryRow.spacing : 0)) : appPage.shelfHeight
+                        model: appPage.collectionId ? appPage.collectionModel : appPage.appModel
                         focus: true
                         onSelectionChanged: {
                             if (activeFocus) appPage.recentRowActive = false
@@ -320,7 +427,8 @@ FocusScope {
                         }
                         onActiveFocusChanged: { if (activeFocus) Qt.callLater(appPage.revealShelf) }
                         onMoveUp: {
-                            if (appPage.recentCount > 0) appPage.focusShelf(true)
+                            if (chips.visible) chips.forceActiveFocus()
+                            else if (appPage.recentCount > 0) appPage.focusShelf(true)
                             else if (typeof window !== "undefined") window.focusNavigation()
                         }
                         onMoveDown: { }
@@ -375,7 +483,7 @@ FocusScope {
             ConsoleText { role: "secondary"; text: appPage.objectName; bottomPadding: Style.px(16, appPage.Window.window) }
             ConsoleListRow {
                 id: playButton; objectName: "gamePlayButton"
-                width: parent.width; text: appPage.primaryVerb; textOnly: true; textAlignment: Text.AlignLeft
+                width: parent.width; text: appPage.launchVerb; textOnly: true; textAlignment: Text.AlignLeft
                 onClicked: appPage.launchSelected()
                 KeyNavigation.down: quitGame.visible ? quitGame : streamProfileButton
                 Keys.onUpPressed: appPage.collapseDetails()
@@ -395,7 +503,7 @@ FocusScope {
             }
             ConsoleListRow {
                 id: directButton; width: parent.width
-                text: qsTr("Direct launch") + (appPage.selectedApp.directLaunch ? qsTr(" · On") : qsTr(" · Off"))
+                text: qsTr("Open this when I connect") + (appPage.selectedApp.directLaunch ? qsTr(" · On") : qsTr(" · Off"))
                 enabled: !!appPage.selectedApp.appid && !appPage.selectedApp.hidden
                 textOnly: true; textAlignment: Text.AlignLeft
                 onClicked: {
@@ -465,9 +573,19 @@ FocusScope {
         ConsoleButton {
             id: choosePcButton; objectName: "emptyLibraryChoosePc"; text: qsTr("Choose PC"); onClicked: stackView.pop(null)
             Keys.onUpPressed: { if (typeof window !== "undefined") window.focusNavigation() }
+            Keys.onDownPressed: {
+                if (emptyInstallButton.visible) emptyInstallButton.forceActiveFocus()
+                else if (emptySleepButton.visible && emptySleepButton.enabled) emptySleepButton.forceActiveFocus()
+            }
+        }
+        ConsoleButton {
+            id: emptyInstallButton; objectName: "emptyLibraryInstall"; text: qsTr("Get more games")
+            visible: appPage.library.installAvailable
+            onClicked: appPage.openInstallGames()
+            Keys.onUpPressed: choosePcButton.forceActiveFocus()
             Keys.onDownPressed: { if (emptySleepButton.visible && emptySleepButton.enabled) emptySleepButton.forceActiveFocus() }
         }
-        ConsoleButton { id: emptySleepButton; KeyNavigation.up: choosePcButton; Keys.onDownPressed: { }
+        ConsoleButton { id: emptySleepButton; KeyNavigation.up: emptyInstallButton.visible ? emptyInstallButton : choosePcButton; Keys.onDownPressed: { }
             objectName: "emptyHostSleepAction"; visible: appPage.appModel.hostSleepAvailable; text: qsTr("Sleep PC"); enabled: !appPage.sleepPending; onClicked: sleepDialog.open() }
     }
     NavigableMessageDialog {
@@ -481,8 +599,14 @@ FocusScope {
         function openFor(runningId, nextId) {
             runningAppId = runningId
             nextAppId = nextId
-            appName = appModel.getRunningAppName()
+            appName = runningId === appPage.library.homeAppId && appPage.library.runningGame || appModel.getRunningAppName()
             open()
+        }
+        function replaceApp(runningId, nextId) {
+            runningAppId = runningId
+            nextAppId = nextId
+            appName = appModel.getRunningAppName()
+            quitApp()
         }
         text:qsTr("Are you sure you want to quit %1? Any unsaved progress will be lost.").arg(appName)
         standardButtons: Dialog.Yes | Dialog.No

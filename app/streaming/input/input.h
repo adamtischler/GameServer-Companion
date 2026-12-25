@@ -161,11 +161,17 @@ private:
         KeyComboQuitAndExit,
         KeyComboToggleKeyboardGrab,
         KeyComboToggleTimingGraph,
+        KeyComboHostMenu,
+        KeyComboGameBar,
         KeyComboMax
     };
 
     GamepadState*
     findStateForGamepad(SDL_JoystickID id);
+
+    // The GameServer start screen, or Xbox Game Bar on a host without one.
+    void openHostMenu();
+    void openGameBar();
 
     uint8_t moonlightControllerType(SDL_GameController* controller);
 

@@ -226,6 +226,11 @@ public:
     Q_PROPERTY(WindowMode recommendedFullScreenMode MEMBER recommendedFullScreenMode CONSTANT)
     Q_PROPERTY(QString uiLastHostUuid MEMBER uiLastHostUuid NOTIFY uiPreferencesChanged)
     Q_PROPERTY(bool uiReducedMotion MEMBER uiReducedMotion NOTIFY uiPreferencesChanged)
+    // Shows every setting instead of the short list for most people.
+    Q_PROPERTY(bool uiAdvancedSettings MEMBER uiAdvancedSettings NOTIFY uiPreferencesChanged)
+    Q_PROPERTY(bool uiAutoConnect MEMBER uiAutoConnect NOTIFY uiPreferencesChanged)
+    // A choice from StreamQuality.js. Zero leaves the stream settings alone.
+    Q_PROPERTY(int uiPictureMode MEMBER uiPictureMode NOTIFY uiPictureModeChanged)
     Q_PROPERTY(bool uiControllerFullscreen MEMBER uiControllerFullscreen NOTIFY uiControllerFullscreenChanged)
     Q_INVOKABLE void rememberUiSelection(const QString& hostUuid, int appId);
     Q_INVOKABLE int selectedUiApp(const QString& hostUuid) const;
@@ -260,6 +265,8 @@ public:
 
     // Return the available presets and any saved custom rate.
     Q_INVOKABLE QVariantList getFpsChoices(const QVariantList& refreshRates, bool belowRefresh = false) const;
+    // The fastest rate for a display of this refresh rate, below it with VRR.
+    Q_INVOKABLE int maximumFps(int refreshHz) const;
     Q_INVOKABLE bool isMaximumFpsPreset(int selectedFps, int refreshHz) const;
     int resolvePresetFps(int selectedFps, int refreshHz) const;
     Q_INVOKABLE int fpsAfterVrrToggle(int refreshHz, bool enabled) const;
@@ -319,6 +326,9 @@ public:
     WindowMode recommendedFullScreenMode;
     UIDisplayMode uiDisplayMode;
     QString uiLastHostUuid;
+    bool uiAdvancedSettings;
+    bool uiAutoConnect;
+    int uiPictureMode;
     bool uiReducedMotion = false;
     bool uiControllerFullscreen = true;
     Language language;
@@ -368,6 +378,7 @@ signals:
     void videoDecoderSelectionChanged();
     void uiDisplayModeChanged();
     void uiPreferencesChanged();
+    void uiPictureModeChanged();
     void uiControllerFullscreenChanged();
     void recentUiAppsChanged(QString hostUuid);
     void appVideoOverridesChanged(const QString& hostUuid, int appId);

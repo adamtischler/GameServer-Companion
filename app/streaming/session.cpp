@@ -12,6 +12,9 @@
 #endif
 #include <QSysInfo>
 #include <QDir>
+#include <QRunnable>
+#include <QThreadPool>
+#include <functional>
 #include "session.h"
 #include "settings/streamingpreferences.h"
 #include "backend/systemproperties.h"
@@ -2040,6 +2043,81 @@ void Session::notifyMouseEmulationMode(bool enabled)
     }
 }
 
+class HostHomeTask : public QRunnable
+{
+public:
+    HostHomeTask(NvAddress address, uint16_t port, QSslCertificate certificate,
+                 std::function<void(QString)> completed)
+        : m_Address(address), m_Port(port), m_Certificate(certificate), m_Completed(std::move(completed)) {}
+
+    void run() override
+    {
+        QString error;
+        try {
+            NvHTTP http(m_Address, m_Port, m_Certificate, true);
+            http.companionRequest("POST", CompanionApi::HomePath, CompanionApi::ShowHomeRequest, 5000);
+        } catch (const std::exception& e) {
+            error = QString::fromUtf8(e.what());
+        }
+        m_Completed(error);
+    }
+
+private:
+    NvAddress m_Address;
+    uint16_t m_Port;
+    QSslCertificate m_Certificate;
+    std::function<void(QString)> m_Completed;
+};
+
+bool Session::openHostHome()
+{
+    if (m_HostHomeRequest) {
+        // One press is one request. The host is still answering the last one.
+        return true;
+    }
+
+    QReadLocker lock(&m_Computer->lock);
+    if (!m_Computer->companion.home()) {
+        return false;
+    }
+
+    auto request = std::make_shared<HostHomeRequest>();
+    m_HostHomeRequest = request;
+    QThreadPool::globalInstance()->start(new HostHomeTask(
+        m_Computer->activeAddress, m_Computer->activeHttpsPort, m_Computer->serverCert,
+        [request](const QString& error) {
+            request->error = error;
+            request->finished = true;
+        }));
+    lock.unlock();
+
+    showNotice(tr("Opening GameServer..."));
+    return true;
+}
+
+void Session::showNotice(const QString& text)
+{
+    m_Notice = text;
+    m_NoticeExpiresAt = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    m_OverlayManager.setStatusMessage(Overlay::StatusSource::Notice, text.toUtf8().toStdString());
+}
+
+void Session::updateNotice()
+{
+    if (m_HostHomeRequest && m_HostHomeRequest->finished) {
+        const auto error = m_HostHomeRequest->error;
+        m_HostHomeRequest.reset();
+        if (!error.isEmpty()) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not open the host start screen: %s", qPrintable(error));
+            showNotice(tr("GameServer did not open: %1").arg(error));
+        }
+    }
+    if (!m_Notice.isEmpty() && std::chrono::steady_clock::now() >= m_NoticeExpiresAt) {
+        m_Notice.clear();
+        m_OverlayManager.setStatusMessage(Overlay::StatusSource::Notice, "");
+    }
+}
+
 class AsyncConnectionStartThread : public QThread
 {
 public:
@@ -2571,6 +2649,7 @@ void Session::exec()
             m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch, "");
             hostWarningVisible = false;
         }
+        updateNotice();
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,
@@ -2955,6 +3034,8 @@ void Session::exec()
 
 DispatchDeferredCleanup:
     m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch, "");
+    m_OverlayManager.setStatusMessage(Overlay::StatusSource::Notice, "");
+    m_HostHomeRequest.reset();
     m_HostLaunchWarning.clear();
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();

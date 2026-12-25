@@ -116,7 +116,12 @@ GridView {
             Rectangle {
                 anchors.fill: parent; visible: Style.placeholder(model.boxart)
                 gradient: Gradient { GradientStop { position: 0; color: Style.control } GradientStop { position: 1; color: Style.surface } }
-                ConsoleText { x: Style.px(12, shelf.Window.window); y: Style.px(12, shelf.Window.window); role: "caption"; text: qsTr("App") }
+                // The title is already below the cover here, so an initial is enough.
+                ConsoleText {
+                    visible: shelf.showTitles; anchors.centerIn: parent; textFormat: Text.PlainText
+                    font.pixelSize: Math.round(cover.width * 0.4); color: Style.muted
+                    text: String(model.name || "").charAt(0).toUpperCase()
+                }
             }
             ConsoleText {
                 visible: Style.placeholder(model.boxart) && !shelf.showTitles

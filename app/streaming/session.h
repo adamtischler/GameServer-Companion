@@ -4,6 +4,7 @@
 #include <QQuickWindow>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 
 #include <Limelight.h>
@@ -208,6 +209,13 @@ private:
 
     void notifyMouseEmulationMode(bool enabled);
 
+    // Call on the main thread during a stream. Brings the GameServer start
+    // screen to the front of this stream. Returns false if the host has none.
+    bool openHostHome();
+
+    // Shows a short message over the stream for a few seconds.
+    void showNotice(const QString& text);
+
     void updateOptimalWindowDisplayMode();
 
     enum class DecoderAvailability {
@@ -342,6 +350,17 @@ private:
     int m_FlushingWindowEventsRef;
     QStringList m_LaunchWarnings;
     QString m_HostLaunchWarning;
+
+    // Written by the request thread and read by the main loop. Shared so that a
+    // late answer outlives the stream it was asked from.
+    struct HostHomeRequest {
+        std::atomic_bool finished { false };
+        QString error;
+    };
+    std::shared_ptr<HostHomeRequest> m_HostHomeRequest;
+    QString m_Notice;
+    std::chrono::steady_clock::time_point m_NoticeExpiresAt;
+    void updateNotice();
     bool m_ShouldExit;
 
     bool m_AsyncConnectionSuccess;

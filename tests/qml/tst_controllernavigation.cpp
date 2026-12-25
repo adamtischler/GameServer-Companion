@@ -107,13 +107,371 @@ class ControllerNavigationTest : public QObject {
         QCOMPARE(SDL_PushEvent(&event), 1);
         QVERIFY(QMetaObject::invokeMethod(navigation.get(), "onPollingTimerFired"));
     }
+    // Loads the production shell with a controller-sized window and focus.
+    QQuickWindow* loadShell(QQmlApplicationEngine& engine) {
+        engine.addImportPath(QStringLiteral(CONSOLE_MOCKS_PATH));
+        engine.rootContext()->setContextProperty("initialView", QString("qrc:/gui/PcView.qml"));
+        engine.rootContext()->setContextProperty("runConfigChecks", false);
+        engine.load(QUrl("qrc:/gui/main.qml"));
+        auto* root = engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        if (!root) return nullptr;
+        root->requestActivate();
+        QTest::qWaitFor([&] { return QGuiApplication::focusWindow() == root; });
+        navigation->notifyWindowFocus(true);
+        QMetaObject::invokeMethod(navigation.get(), "onPollingTimerFired");
+        return root;
+    }
+    void press(Uint8 code) { button(SDL_CONTROLLERBUTTONDOWN, code); button(SDL_CONTROLLERBUTTONUP, code); }
+    static void snap(QQuickWindow* root, const QString& name) {
+        const auto directory = qEnvironmentVariable("CONSOLE_UI_CAPTURE_DIR");
+        if (directory.isEmpty()) return;
+        QTest::qWait(150);
+        QVERIFY(root->grabWindow().save(directory + "/" + name + ".png"));
+    }
+    static QString focusedName(QQuickWindow* root) {
+        for (auto* item = root->activeFocusItem(); item; item = item->parentItem())
+            if (!item->objectName().isEmpty()) return item->objectName();
+        return {};
+    }
 private slots:
+    void rememberedPcIsReadyToConnectAtStartup() {
+        prefs->uiLastHostUuid = "host-one";
+        ConsoleHostModel::hasStartScreen = true;
+        ConsoleHostModel::target = {{"appId", 77}, {"name", "GameServer"}, {"resume", false}};
+        ConsoleSession session;
+        QQmlEngine::setObjectOwnership(&session, QQmlEngine::CppOwnership);
+        ConsoleHostModel::startSession = &session;
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        auto* pcs = root->findChild<QQuickItem*>("Computers"); QVERIFY(pcs);
+        QTRY_VERIFY(!pcs->property("startupRestorePending").toBool());
+        QTRY_VERIFY(pcs->hasActiveFocus());
+        // Nothing starts and no library opens until the user asks for it.
+        QVERIFY(ConsoleHostModel::startedRows.isEmpty());
+        QVERIFY(!root->findChild<QQuickItem*>("gameShelf"));
+        QCOMPARE(pcs->property("primaryVerb").toString(), QString("Connect"));
+        QVERIFY(root->findChild<QObject*>("hostStatus")->property("text").toString().contains("GameServer opens first"));
+        snap(root, "connect");
+        press(SDL_CONTROLLER_BUTTON_DPAD_UP);
+        QTRY_COMPARE(focusedName(root), QString("connectButton"));
+        press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        QTRY_COMPARE(focusedName(root), QString("gamesButton"));
+        QCOMPARE(pcs->property("primaryVerb").toString(), QString("Open games"));
+        press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        QTRY_COMPARE(focusedName(root), QString("hostOptionsButton"));
+        press(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        press(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        QTRY_COMPARE(focusedName(root), QString("connectButton"));
+        press(SDL_CONTROLLER_BUTTON_A);
+        QTRY_COMPARE(ConsoleHostModel::startedRows, QList<int>{0});
+        QTRY_VERIFY(session.started);
+        auto* launch = root->findChild<QObject*>("gameActionView"); QVERIFY(launch);
+        QCOMPARE(launch->property("appName").toString(), QString("GameServer"));
+        QVERIFY(launch->property("disconnectHint").toString().contains("switch games without disconnecting"));
+        snap(root, "connecting");
+        emit session.sessionFinished(0);
+        emit session.readyForDeletion();
+        QTRY_VERIFY(pcs->isVisible());
+        prefs->uiLastHostUuid.clear();
+    }
+    void autoConnectStartsTheRememberedPcOnce() {
+        prefs->uiLastHostUuid = "host-one";
+        prefs->uiAutoConnect = true;
+        ConsoleHostModel::target = {{"appId", 5}, {"name", "Desktop"}, {"resume", false}};
+        ConsoleSession session;
+        QQmlEngine::setObjectOwnership(&session, QQmlEngine::CppOwnership);
+        ConsoleHostModel::startSession = &session;
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        QTRY_VERIFY(session.started);
+        QVERIFY(root->findChild<QObject*>("gameActionView")->property("disconnectHint").toString().contains("Xbox Game Bar"));
+        emit session.sessionFinished(0);
+        emit session.readyForDeletion();
+        QTest::qWait(100);
+        QCOMPARE(ConsoleHostModel::startedRows, QList<int>{0});
+        prefs->uiLastHostUuid.clear();
+    }
+    void oneClickSelectsAPcAndConnectIsExplicit() {
+        prefs->uiLastHostUuid.clear();
+        ConsoleHostModel::target = {{"appId", 5}, {"name", "Desktop"}, {"resume", true}};
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        auto* pcs = root->findChild<QQuickItem*>("Computers"); QVERIFY(pcs);
+        auto* tile = pcs->property("currentItem").value<QQuickItem*>(); QVERIFY(tile);
+        const auto inside = QPointF(25, pcs->property("cardY").toReal() + 20);
+        QTest::mouseClick(root, Qt::LeftButton, Qt::NoModifier, tile->mapToScene(inside).toPoint());
+        QTest::qWait(50);
+        QVERIFY(ConsoleHostModel::startedRows.isEmpty());
+        QVERIFY(root->findChild<QObject*>("hostStatus")->property("text").toString().contains("carry on"));
+        // The library stays one step away for a PC that Connect can start.
+        auto* games = root->findChild<QQuickItem*>("gamesButton"); QVERIFY(games && games->isVisible());
+        QTest::mouseClick(root, Qt::LeftButton, Qt::NoModifier, games->mapToScene(games->boundingRect().center()).toPoint());
+        QTRY_VERIFY(root->findChild<QQuickItem*>("gameShelf"));
+        prefs->uiLastHostUuid.clear();
+    }
+    void simpleSettingsExplainAndApplyChoices() {
+        prefs->uiAdvancedSettings = false;
+        prefs->uiPictureMode = 0;
+        prefs->uiLastHostUuid.clear();
+        prefs->enableVrr = false;
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        press(SDL_CONTROLLER_BUTTON_START);
+        QQuickItem* page = nullptr;
+        QTRY_VERIFY((page = root->findChild<QQuickItem*>("simpleSettings")) && page->isVisible());
+        QVERIFY(!root->findChild<QQuickItem*>("settingsCategories"));
+        QTRY_COMPARE(focusedName(root), QString("pictureQuality"));
+        QVERIFY(root->findChild<QQuickItem*>("customPictureNote")->isVisible());
+        press(SDL_CONTROLLER_BUTTON_A);
+        // The fixture screen is 1920 x 1080 at 120 Hz.
+        QCOMPARE(prefs->uiPictureMode, 1);
+        QCOMPARE(prefs->width, 1920); QCOMPARE(prefs->height, 1080); QCOMPARE(prefs->fps, 120);
+        QCOMPARE(prefs->bitrateKbps, StreamingPreferences::getDefaultBitrate(1920, 1080, 120, prefs->enableYUV444));
+        snap(root, "simple-settings");
+        press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        press(SDL_CONTROLLER_BUTTON_A);
+        QCOMPARE(prefs->uiPictureMode, 2); QCOMPARE(prefs->fps, 60);
+        press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        press(SDL_CONTROLLER_BUTTON_A);
+        QCOMPARE(prefs->width, 1280); QCOMPARE(prefs->height, 720);
+        QVERIFY(prefs->bitrateKbps <= 5000); QVERIFY(!prefs->autoAdjustBitrate);
+        press(SDL_CONTROLLER_BUTTON_DPAD_LEFT); press(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        press(SDL_CONTROLLER_BUTTON_A);
+        QCOMPARE(prefs->uiPictureMode, 1); QVERIFY(prefs->autoAdjustBitrate);
+
+        // Every row is reachable in order and says what it does.
+        const QStringList order = {"simpleHdr", "simpleVrr", "simpleFullscreen", "simpleSound", "simpleHostSound",
+            "simpleFaceButtons", "simpleAutoConnect", "simpleQuitAfter", "showAdvancedSettings"};
+        for (const auto& name : order) {
+            press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+            QTRY_COMPARE(focusedName(root), name);
+            auto* row = root->activeFocusItem();
+            while (row && row->objectName() != name) row = row->parentItem();
+            QVERIFY(row);
+            QVERIFY2(row->property("description").toString().size() > 20, qPrintable(name));
+            const auto top = row->mapToItem(page, QPointF()).y();
+            QVERIFY2(top >= 0 && top + row->height() <= page->height() + 1, qPrintable(name + " must be on screen"));
+            if (name == "simpleVrr") {
+                press(SDL_CONTROLLER_BUTTON_A);
+                QVERIFY(prefs->enableVrr);
+                QCOMPARE(prefs->fps, prefs->maximumFps(120));
+                QVERIFY(prefs->fps < 120);
+                press(SDL_CONTROLLER_BUTTON_A);
+                QVERIFY(!prefs->enableVrr); QCOMPARE(prefs->fps, 120);
+            } else if (name == "simpleSound") {
+                const auto before = prefs->audioConfig;
+                press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+                QVERIFY(prefs->audioConfig != before);
+                prefs->audioConfig = before;
+            }
+        }
+        snap(root, "simple-settings-end");
+
+        // The switch opens every setting, and leads back again.
+        press(SDL_CONTROLLER_BUTTON_A);
+        QTRY_VERIFY(root->findChild<QQuickItem*>("settingsCategories"));
+        QVERIFY(prefs->uiAdvancedSettings);
+        QCOMPARE(prefs->uiPictureMode, 1);
+        QVERIFY(QMetaObject::invokeMethod(root, "setAdvancedSettings", Q_ARG(QVariant, QVariant(false))));
+        QTRY_VERIFY(root->findChild<QQuickItem*>("simpleSettings"));
+        QVERIFY(!prefs->uiAdvancedSettings);
+        QCOMPARE(prefs->uiPictureMode, 1);
+        press(SDL_CONTROLLER_BUTTON_B);
+        QTRY_VERIFY(root->findChild<QQuickItem*>("Computers")->hasActiveFocus());
+        prefs->save(); prefs->reload();
+        QVERIFY(!prefs->uiAdvancedSettings); QCOMPARE(prefs->uiPictureMode, 1);
+    }
+    void changingAdvancedPictureValuesEndsTheSimpleChoice() {
+        prefs->uiLastHostUuid.clear();
+        prefs->uiPictureMode = 1;
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        press(SDL_CONTROLLER_BUTTON_START);
+        QTRY_VERIFY(root->findChild<QQuickItem*>("settingsCategories"));
+        QCOMPARE(prefs->width, 1920);
+        prefs->setProperty("width", 1600);
+        prefs->setProperty("height", 900);
+        press(SDL_CONTROLLER_BUTTON_B);
+        QTRY_COMPARE(prefs->uiPictureMode, 0);
+        QCOMPARE(prefs->width, 1600);
+    }
+    void everyAdvancedSettingExplainsItself() {
+        prefs->uiLastHostUuid.clear();
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        press(SDL_CONTROLLER_BUTTON_START);
+        QQuickItem* rail = nullptr;
+        QTRY_VERIFY((rail = root->findChild<QQuickItem*>("settingsCategories")));
+        auto* page = rail->parentItem();
+        QVERIFY(QMetaObject::invokeMethod(page, "buildSearchCatalog"));
+        const auto catalog = page->property("catalog").value<QJSValue>().toVariant().toList();
+        QVERIFY(catalog.size() > 40);
+        QStringList missing;
+        for (const auto& value : catalog) {
+            const auto entry = value.toMap();
+            auto* row = entry["row"].value<QObject*>();
+            // Plain actions such as "Copy command" are named by what they do.
+            if (row && row->property("settingsAction").toBool()) continue;
+            if (entry["help"].toString().trimmed().size() < 20) missing << entry["label"].toString();
+        }
+        QVERIFY2(missing.isEmpty(), qPrintable(missing.join(", ")));
+    }
+    void collectionsFilterTheLibraryAndGamesCanBeInstalled() {
+        QSettings().remove("ui/recentApps/host-one");
+        QSettings().remove("ui/selectedApps/host-one");
+        prefs->uiLastHostUuid = "host-one";
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        QQuickItem* shelf = nullptr;
+        QTRY_VERIFY((shelf = root->findChild<QQuickItem*>("gameShelf")) && shelf->hasActiveFocus());
+        auto* chips = root->findChild<QQuickItem*>("collectionChips"); QVERIFY(chips);
+        QVERIFY(!chips->isVisible());
+        auto* page = shelf->parentItem();
+        while (page && !page->property("appModel").isValid()) page = page->parentItem();
+        auto* apps = qobject_cast<ConsoleAppModel*>(page->property("appModel").value<QObject*>()); QVERIFY(apps);
+        auto* library = qobject_cast<ConsoleLibrary*>(page->property("library").value<QObject*>()); QVERIFY(library);
+        QTRY_VERIFY(library->refreshes > 0);
+        const auto collection = [](const char* id, const char* name, const QVariantList& ids) {
+            return QVariantMap{{"id", id}, {"name", name}, {"source", "steam"}, {"appIds", ids}};
+        };
+        const auto game = [](const char* id, const char* name, const char* source, const char* state, double progress) {
+            return QVariantMap{{"id", id}, {"name", name}, {"source", source}, {"state", state}, {"progress", progress},
+                {"sizeBytes", 62000000000.0}, {"message", ""}};
+        };
+        library->applyLibrary({collection("c1", "Racing", {1}), collection("c2", "Co-op", {4, 2}), collection("c3", "Not installed", {900})},
+            {game("steam:10", "Portal 2", "steam", "downloading", 0.42), game("steam:20", "Celeste", "steam", "available", -1),
+             game("xbox:30", "Halo Infinite", "xbox", "available", -1)});
+        // A collection with nothing to play is left out.
+        QTRY_VERIFY(chips->isVisible());
+        QCOMPARE(chips->property("count").toInt(), 4);
+        press(SDL_CONTROLLER_BUTTON_DPAD_UP);
+        QTRY_VERIFY(chips->hasActiveFocus());
+        press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT); press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        press(SDL_CONTROLLER_BUTTON_A);
+        QTRY_COMPARE(shelf->property("count").toInt(), 2);
+        // Focus on the filters must not relabel the button that starts a game.
+        QCOMPARE(root->findChild<QObject*>("libraryPlayButton")->property("text").toString(), QString("Play"));
+        snap(root, "collection");
+        press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        QTRY_VERIFY(shelf->hasActiveFocus());
+        shelf->setProperty("currentIndex", 0);
+        // Collection order comes from the host.
+        QTRY_COMPARE(page->property("selectedAppId").toInt(), 4);
+        // The game launched is the one selected, not the same row of all games.
+        ConsoleSession session;
+        QQmlEngine::setObjectOwnership(&session, QQmlEngine::CppOwnership);
+        apps->launchSession = &session;
+        press(SDL_CONTROLLER_BUTTON_A);
+        QTRY_VERIFY(session.started);
+        QCOMPARE(apps->launchedAppIds, QList<int>{4});
+        emit session.sessionFinished(0); emit session.readyForDeletion();
+        QTRY_VERIFY(shelf->hasActiveFocus());
+        // Navigation resumes with one deliberate flush of stream-time input.
+        QVERIFY(QMetaObject::invokeMethod(navigation.get(), "onPollingTimerFired"));
+        // An app installed on the host while this is open joins its collection.
+        apps->insertApp(900);
+        QTRY_COMPARE(chips->property("count").toInt(), 5);
+        // Losing the shown collection falls back to every game.
+        library->applyLibrary({}, library->games);
+        QTRY_COMPARE(shelf->property("count").toInt(), 6);
+
+        press(SDL_CONTROLLER_BUTTON_DPAD_UP);
+        QTRY_VERIFY(chips->hasActiveFocus());
+        press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        press(SDL_CONTROLLER_BUTTON_A);
+        QQuickItem* list = nullptr;
+        QTRY_VERIFY((list = root->findChild<QQuickItem*>("installList")) && list->hasActiveFocus());
+        QCOMPARE(list->property("count").toInt(), 3);
+        auto* install = root->findChild<QQuickItem*>("installGames"); QVERIFY(install);
+        // A game that is already downloading cannot be requested again.
+        press(SDL_CONTROLLER_BUTTON_A);
+        QVERIFY(library->installed.isEmpty());
+        press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        QTRY_COMPARE(install->property("primaryVerb").toString(), QString("Install"));
+        snap(root, "install");
+        press(SDL_CONTROLLER_BUTTON_A);
+        QCOMPARE(library->installed, QStringList{"steam:20"});
+        QTRY_VERIFY(root->findChild<QObject*>("installNotice")->property("text").toString().startsWith("Celeste: Almost there. Connect to choose where it goes on Gaming PC"));
+        // It can be asked for again if the store was closed on the PC.
+        QTRY_COMPARE(install->property("primaryVerb").toString(), QString("Try again"));
+        press(SDL_CONTROLLER_BUTTON_B);
+        QTRY_VERIFY(shelf->isVisible());
+        apps->launchSession = nullptr;
+        prefs->uiLastHostUuid.clear();
+    }
+    void newScreensFitEverySize_data() {
+        QTest::addColumn<QSize>("size");
+        QTest::newRow("small-window") << QSize(800, 500);
+        QTest::newRow("handheld") << QSize(1280, 800);
+        QTest::newRow("television") << QSize(3840, 2160);
+    }
+    void newScreensFitEverySize() {
+        QFETCH(QSize, size);
+        prefs->uiAdvancedSettings = false;
+        prefs->uiPictureMode = 1;
+        prefs->uiLastHostUuid = "host-one";
+        ConsoleHostModel::hasStartScreen = true;
+        ConsoleHostModel::target = {{"appId", 77}, {"name", "GameServer"}, {"resume", false}};
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        root->resize(size);
+        QTest::qWait(80);
+        auto* pcs = root->findChild<QQuickItem*>("Computers"); QVERIFY(pcs);
+        const auto shown = [&](QQuickItem* item, QQuickItem* within) {
+            const auto box = item->mapRectToItem(within, item->boundingRect());
+            return box.left() >= 0 && box.top() >= 0 && box.right() <= within->width() + 1 && box.bottom() <= within->height() + 1;
+        };
+        auto* actions = root->findChild<QQuickItem*>("hostActions"); QVERIFY(actions);
+        QVERIFY(shown(actions, pcs));
+        auto* tile = pcs->property("currentItem").value<QQuickItem*>(); QVERIFY(tile);
+        // The whole card, not only the top of it, must be above the footer.
+        const auto bottom = tile->mapToItem(pcs, QPointF(0, pcs->property("cardY").toReal() + pcs->property("cardHeight").toReal())).y();
+        QVERIFY2(bottom <= pcs->height() + 1, qPrintable(QString("%1 > %2").arg(bottom).arg(pcs->height())));
+        snap(root, QString("connect-%1").arg(size.width()));
+        press(SDL_CONTROLLER_BUTTON_START);
+        QQuickItem* page = nullptr;
+        QTRY_VERIFY((page = root->findChild<QQuickItem*>("simpleSettings")) && page->hasActiveFocus());
+        for (int mode = 1; mode <= 3; ++mode)
+            QVERIFY(shown(visualItem(root->contentItem(), QString("pictureChoice%1").arg(mode)), page));
+        snap(root, QString("simple-settings-%1").arg(size.width()));
+        prefs->uiLastHostUuid.clear();
+    }
+    void gameServerStartScreenIsReplacedWithoutAQuitWarning() {
+        QSettings().remove("ui/recentApps/host-one");
+        prefs->uiLastHostUuid = "host-one";
+        QQmlApplicationEngine engine;
+        auto* root = loadShell(engine); QVERIFY(root);
+        QQuickItem* shelf = nullptr;
+        QTRY_VERIFY((shelf = root->findChild<QQuickItem*>("gameShelf")) && shelf->hasActiveFocus());
+        auto* page = shelf->parentItem();
+        while (page && !page->property("appModel").isValid()) page = page->parentItem();
+        auto* apps = qobject_cast<ConsoleAppModel*>(page->property("appModel").value<QObject*>()); QVERIFY(apps);
+        auto* library = qobject_cast<ConsoleLibrary*>(page->property("library").value<QObject*>()); QVERIFY(library);
+        apps->runningAppId = 5; library->homeAppId = 5; emit library->supportChanged();
+        shelf->setProperty("currentIndex", 1);
+        auto* dialog = root->findChild<QObject*>("quitRunningGameDialog"); QVERIFY(dialog);
+        // A game opened from the start screen may have unsaved progress.
+        library->runningGame = "Hades"; emit library->libraryChanged();
+        press(SDL_CONTROLLER_BUTTON_A);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(dialog->property("text").toString().contains("Hades"));
+        QCOMPARE(apps->quitRequests, 0);
+        press(SDL_CONTROLLER_BUTTON_B);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(shelf->hasActiveFocus());
+        library->homeIdle = true; library->runningGame.clear(); emit library->libraryChanged();
+        press(SDL_CONTROLLER_BUTTON_A);
+        QTRY_COMPARE(apps->quitRequests, 1);
+        QVERIFY(!dialog->property("visible").toBool());
+        prefs->uiLastHostUuid.clear();
+    }
     void initTestCase() {
         QFontDatabase::addApplicationFont(":/fonts/Inter.ttf");
         QGuiApplication::setFont(QFont("Inter"));
         qmlRegisterType<MutableConsoleHostModel>("ComputerModel",1,0,"ComputerModel");
         qmlRegisterType<ConsoleAppModel>("AppModel",1,0,"AppModel");
         qmlRegisterType<RecentAppsModel>("AppModel",1,0,"RecentAppsModel");
+        qmlRegisterType<ConsoleLibrary>("AppModel",1,0,"CompanionLibrary");
         qmlRegisterUncreatableType<ConsoleSession>("Session", 1, 0, "Session", "Created by the fixture app model");
         QVERIFY(config.isValid());
         QCoreApplication::setOrganizationName("MoonlightControllerNavigationTest");
@@ -174,6 +532,15 @@ private slots:
         // Most shell cases verify a specific desktop geometry. Fullscreen's
         // default and explicit-exit contract have their own window tests below.
         prefs->uiControllerFullscreen = false;
+        // Simple settings and Connect have their own cases. The rest cover the
+        // full settings, and PCs that open at their games.
+        prefs->uiAdvancedSettings = true;
+        prefs->uiPictureMode = 0;
+        prefs->uiAutoConnect = false;
+        ConsoleHostModel::target = {};
+        ConsoleHostModel::hasStartScreen = false;
+        ConsoleHostModel::startSession = nullptr;
+        ConsoleHostModel::startedRows.clear();
         window.keys.clear();
         window.onPress = {};
     }
@@ -1171,6 +1538,9 @@ private slots:
         QTest::mouseClick(root, Qt::LeftButton, Qt::NoModifier, blank);
         QTest::mouseClick(root, Qt::RightButton, Qt::NoModifier, blank);
         QCOMPARE(pcs->property("currentIndex").toInt(), 0);
+        // Up passes the Connect button on its way to the navigation bar.
+        QTest::keyClick(root, Qt::Key_Up);
+        QTRY_COMPARE(root->activeFocusItem()->objectName(), QString("connectButton"));
         QTest::keyClick(root, Qt::Key_Up);
         QTRY_VERIFY(root->property("toolbarFocused").toBool());
         QTest::keyClick(root, Qt::Key_Down);
@@ -2682,7 +3052,7 @@ ApplicationWindow {
         if (!capture.isEmpty()) QVERIFY(root->grabWindow().save(capture+"/error.png"));
         QVERIFY(QMetaObject::invokeMethod(error,"reject"));
     }
-    void settingsBackReturnsToRememberedLibraryFromPcs() {
+    void settingsBackReturnsToThePageItCameFrom() {
         prefs->uiLastHostUuid.clear();
         QQmlApplicationEngine engine;
         engine.addImportPath(QStringLiteral(CONSOLE_MOCKS_PATH));
@@ -2716,11 +3086,12 @@ ApplicationWindow {
             auto* focused = root->activeFocusItem();
             return focused ? focused->property("text").toString() : QString();
         };
-        QCOMPARE(focusedText(), QString("Home"));
+        QCOMPARE(focusedText(), QString("Games"));
         press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
         QTRY_COMPARE(focusedText(), QString("Settings"));
-        press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
-        QTRY_COMPARE(focusedText(), QString("PCs"));
+        press(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        press(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        QTRY_COMPARE(focusedText(), QString("Connect"));
         press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         QTRY_VERIFY(libraryFocused());
 
@@ -2736,7 +3107,13 @@ ApplicationWindow {
         QTRY_VERIFY(settingsFocused());
         const QPointer<QQuickItem> categories(root->findChild<QQuickItem*>("settingsCategories"));
         press(SDL_CONTROLLER_BUTTON_B);
+        QTRY_VERIFY(pcs->hasActiveFocus());
+        press(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
         QTRY_COMPARE(root->property("selectedHostName").toString(), host);
+        QTRY_VERIFY(libraryFocused());
+        press(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+        QTRY_VERIFY(settingsFocused());
+        press(SDL_CONTROLLER_BUTTON_B);
         QTRY_VERIFY(libraryFocused());
         QTRY_VERIFY(!categories || !categories->isVisible());
     }

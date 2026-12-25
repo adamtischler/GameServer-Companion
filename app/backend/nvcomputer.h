@@ -2,6 +2,7 @@
 
 #include "nvhttp.h"
 #include "nvaddress.h"
+#include "companionapi.h"
 
 #include <QThread>
 #include <QReadWriteLock>
@@ -113,6 +114,7 @@ public:
     bool isSupportedServerVersion;
     // Optional /serverinfo extension; absent fields never imply integration.
     bool sleepActionSupportedAndAllowed = false;
+    CompanionApi::Support companion;
     bool frameLimiterSupported = false;
     bool frameLimiterEnabled = false;
     bool virtualDisplayFrameLimiterEnabled = false;

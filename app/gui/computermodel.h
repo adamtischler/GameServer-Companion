@@ -19,7 +19,9 @@ class ComputerModel : public QAbstractListModel
         WakeableRole,
         StatusUnknownRole,
         ServerSupportedRole,
-        DetailsRole
+        DetailsRole,
+        HasStartScreenRole,
+        RunningAppRole
     };
 
 public:
@@ -55,6 +57,12 @@ public:
 
     Q_INVOKABLE Session* createSessionForCurrentGame(int computerIndex);
 
+    // What connecting to this PC opens: whatever is already running, else its
+    // GameServer start screen, else the app the user chose, else its desktop.
+    // Returns {appId, name, resume}, or an empty map if the user must choose.
+    Q_INVOKABLE QVariantMap startTarget(int computerIndex) const;
+    Q_INVOKABLE Session* createStartSession(int computerIndex);
+
 signals:
     void calibrationHostsChanged();
     void pairingCompleted(QVariant error);
@@ -66,6 +74,8 @@ private slots:
     void handlePairingCompleted(NvComputer* computer, QString error);
 
 private:
+    static NvApp startApp(const NvComputer* computer);
+
     QVector<NvComputer*> m_Computers;
     ComputerManager* m_ComputerManager;
 };

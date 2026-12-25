@@ -176,9 +176,44 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         updateKeyboardGrabState();
         break;
 
+    case KeyComboHostMenu:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected host menu combo");
+        openHostMenu();
+        break;
+
+    case KeyComboGameBar:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected Xbox Game Bar combo");
+        openGameBar();
+        break;
+
     default:
         Q_UNREACHABLE();
     }
+}
+
+void SdlInputHandler::openHostMenu()
+{
+    // The combo's own modifiers must not stay down on the host.
+    raiseAllKeys();
+    if (!Session::get()->openHostHome()) {
+        openGameBar();
+    }
+}
+
+void SdlInputHandler::openGameBar()
+{
+    raiseAllKeys();
+
+    // Win+G. The Xbox button opens the same thing, but many devices keep that
+    // button for themselves.
+    const short leftWindows = (short)(0x8000 | 0x5B);
+    const short g = (short)(0x8000 | 0x47);
+    LiSendKeyboardEvent(leftWindows, KEY_ACTION_DOWN, MODIFIER_META);
+    LiSendKeyboardEvent(g, KEY_ACTION_DOWN, MODIFIER_META);
+    LiSendKeyboardEvent(g, KEY_ACTION_UP, MODIFIER_META);
+    LiSendKeyboardEvent(leftWindows, KEY_ACTION_UP, 0);
 }
 
 void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)

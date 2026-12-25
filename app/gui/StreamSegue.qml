@@ -17,6 +17,7 @@ Item {
     property string appName
     property string stageText: ""
     property bool isResume : false
+    property bool hostHasStartScreen: false
     property bool quitAfter : false
     property bool quitting: false
     Keys.onPressed: function(event) {
@@ -241,8 +242,11 @@ Item {
             // in the presentation itself to synchronize
             // with Session.exec() which requires no concurrent
             // gamepad usage.
-            segue.disconnectHint = qsTr("Tip:") + " " + qsTr("Press %1 to disconnect your session").arg(SdlGamepadKeyNavigation.getConnectedGamepads() > 0 ?
-                                                  qsTr("Start+Select+L1+R1") : qsTr("Ctrl+Alt+Shift+Q"))
+            var gamepad = SdlGamepadKeyNavigation.getConnectedGamepads() > 0
+            segue.disconnectHint = qsTr("Tip:") + " " + qsTr("Press %1 to disconnect your session").arg(gamepad ?
+                                                  qsTr("Start+Select+L1+R1") : qsTr("Ctrl+Alt+Shift+Q")) + "\n" +
+                (segue.hostHasStartScreen ? qsTr("Press %1 to switch games without disconnecting") : qsTr("Press %1 to open Xbox Game Bar on the PC"))
+                    .arg(gamepad ? qsTr("Select+L1+R1+A") : qsTr("Ctrl+Alt+Shift+H"))
 
             // Stop GUI gamepad usage now
             SdlGamepadKeyNavigation.disable()
