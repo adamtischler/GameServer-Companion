@@ -9,6 +9,11 @@ Everything here is optional. A host that advertises nothing keeps working as a
 plain Sunshine host, and a stock Moonlight client ignores the extra fields. The
 client shows a control only when the host has advertised the matching feature.
 
+The client side lives in `app/backend/companionapi.h` (every name used on the
+wire), `NvHTTP::companionRequest`, `app/gui/companionlibrary.cpp` and
+`Session::openHostHome` / `Session::sendDeviceProfile`. Tests are in
+`tests/companion`.
+
 ## Transport and identity
 
 - Same paired HTTPS port and client certificate as `/launch` and
@@ -51,6 +56,10 @@ the **current stream** without ending it or closing the running game. The user
 triggers it from inside the stream. Returns `202 {}`; `409` if this device has no
 running stream.
 
+In the client, Ctrl+Alt+Shift+H or Select+L1+R1+A sends this. On a host without
+`home` the same shortcut opens Xbox Game Bar by sending Win+G as ordinary
+keyboard input. Ctrl+Alt+Shift+G or Select+L1+R1+B always opens Game Bar.
+
 ## `switch`: another game, same stream
 
 `POST /companion/v1/switch` with body `{"appId": 1234567}`.
@@ -58,6 +67,9 @@ running stream.
 The host closes the current game, applies the saved settings for this device and
 that app, and starts it. The video stream stays up throughout. Returns `202 {}`
 when accepted; `409` if this device has no running stream.
+
+Version 1 of the client does not call this itself. The user picks the next game
+on the start screen, inside the stream, and the host makes the same switch.
 
 The negotiated stream size and frame rate do not change during a stream. The
 host sets the game's display mode from the values this device negotiated, which
@@ -127,14 +139,24 @@ open) for the outcome.
 {
   "name": "Living room Deck",
   "platform": "linux",
-  "display": {"width": 1280, "height": 800, "refreshMilliHz": 90000, "hdr": true},
+  "display": {"width": 1280, "height": 800, "refreshMilliHz": 90000},
   "stream": {"width": 1280, "height": 800, "fps": 90, "bitrateKbps": 30000, "hdr": true}
 }
 ```
 
-Sent before a stream starts, when something has changed. `display` is what the
-screen can do and `stream` is what the user has chosen. The host stores it
+Sent before every stream starts, with a 2 second limit. `display` is the screen's
+native mode, is left out when unknown, and says nothing about HDR because the
+client cannot always tell. `stream` is what the user has chosen for this stream,
+and its `hdr` says whether the client will accept an HDR picture. The host stores it
 against the paired device and uses it as the default for anything launched while
 that device is connected. Settings an administrator made for the device on the
 host take priority. Returns `200 {}`. A failure never blocks the stream, because
 `/launch` still carries the mode.
+
+## Order of a connection
+
+1. `PUT device`, if advertised.
+2. `/resume` if anything is running, otherwise `/launch` of the start screen. A
+   host without one opens the app the user marked "Open this when I connect",
+   then `Desktop`, then `Steam Big Picture`.
+3. The start screen lists games and starts them in the same stream.

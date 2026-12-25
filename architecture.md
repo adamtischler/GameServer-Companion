@@ -385,6 +385,13 @@ timestamp on a 2.156 ms grid (capture 20260922-195738 deep trace), while 1000 Hz
 bounds that to 1 ms. Vibeshine also refines stamps from the game's DXGI Present
 events at send time. This is host behavior the client only requests.
 
+When the host advertises the `device` feature of the
+[companion API](docs/companion-api.md), `Session::sendDeviceProfile` sends the
+negotiated dimensions, FPS, bitrate, HDR choice and native display mode on the
+connection thread before `/launch` or `/resume`. It has a 2 second limit and its
+failure is only logged. It can therefore delay a launch, never a running stream,
+and it changes no value in `STREAM_CONFIGURATION`.
+
 The client source proves which values it sends and how it interprets the
 response. It does not prove how a particular Sunshine/GFE version captures,
 timestamps, paces, or encodes in response. A refresh hint is not host/client
@@ -2256,6 +2263,13 @@ event per press unless `NO_GAMEPAD_QUIT=1`, sends a neutral host state, and hold
 the combination back until release. Stream teardown removes pending shortcut
 events. Focus suppression neither triggers the shortcut nor replays a held
 combination to the host.
+
+Ctrl+Alt+Shift+H and Select+L1+R1+A call `Session::openHostHome`. The request
+runs on a thread pool thread with no reference to the session, the main loop
+reads its result, and one press sends at most one request. The answer appears as
+`StatusSource::Notice`, above other status text, for four seconds. Hosts without
+a start screen get Win+G instead. The controller forms are SDL button combinations,
+so the direct Steam Controller path above does not have them.
 
 Windows/Linux DualSense waveform feedback (updated 2026-10-05) runs separately
 from video and ordinary stream audio. A Bluetooth Sony DualSense/Edge with an
