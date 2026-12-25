@@ -11,6 +11,7 @@ import SystemProperties 1.0
 import PyroWaveCalibrator 1.0
 import NetworkBuffers 1.0
 import "ConsoleStyle.js" as Style
+import "StreamQuality.js" as StreamQuality
 import QtQuick.Controls.Material 2.2
 
 FocusScope {
@@ -31,6 +32,8 @@ FocusScope {
     readonly property int formMargin: width < 1000 ? 12 : 24
     readonly property bool searching: desktopPreferences && searchField.text.trim().length > 0
     property bool indexing: false
+    // Controls read the preferences as they are created, so this must be first.
+    readonly property bool pictureApplied: { StreamQuality.apply(StreamingPreferences, SystemProperties); return true }
     property var catalog: []
     property var categoryNames: [qsTr("Video"), qsTr("Audio"), qsTr("Input & Controllers"), qsTr("Host"), qsTr("Interface"), qsTr("Diagnostics"), qsTr("Advanced"), qsTr("About")]
     property Item hoverRow
@@ -202,8 +205,8 @@ FocusScope {
             if (event.key === Qt.Key_Backtab || event.key === Qt.Key_Tab) {
                 tabInForm(row, event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier))
                 return true
-            } else if (event.key === Qt.Key_Escape && typeof window !== "undefined" && window.showHome) {
-                window.showHome(); return true
+            } else if (event.key === Qt.Key_Escape && typeof window !== "undefined" && window.closeSettings) {
+                window.closeSettings(); return true
             }
         }
         switch (event.key) {
@@ -240,6 +243,13 @@ FocusScope {
     }
     StackView.onDeactivating: {
         SdlGamepadKeyNavigation.setUiNavMode(false)
+        savePreferences()
+    }
+    // Changing the resolution, frame rate or bitrate here replaces the picture
+    // choice from simple settings, which would otherwise be applied again.
+    function savePreferences() {
+        if (!StreamQuality.matches(StreamingPreferences, SystemProperties))
+            StreamingPreferences.uiPictureMode = StreamQuality.Custom
         StreamingPreferences.save()
     }
     onCategoryChanged: { settingsPage.contentY = 0; categoryList.currentIndex = category; hoverRow = null; activeRow = null; Qt.callLater(settingsFocusItems) }
@@ -313,7 +323,7 @@ FocusScope {
             id: searchField
             objectName: "desktopSettingsSearch"
             anchors.verticalCenter: parent.verticalCenter
-            anchors.right: doneButton.left; anchors.rightMargin: 14
+            anchors.right: simpleButton.visible ? simpleButton.left : doneButton.left; anchors.rightMargin: 14
             width: Math.min(320, parent.width * 0.35); height: 38
             leftPadding: 12; rightPadding: 40
             font.pixelSize: 15; verticalAlignment: Text.AlignVCenter
@@ -355,6 +365,15 @@ FocusScope {
             Keys.onTabPressed: { if (settingsShell.searching) results.forceActiveFocus(Qt.TabFocusReason); else settingsShell.focusCategories() }
         }
         Button {
+            id: simpleButton
+            objectName: "desktopSimpleSettings"
+            anchors.right: doneButton.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+            height: 38; text: qsTr("Show fewer settings"); font.pixelSize: 15
+            focusPolicy: Qt.NoFocus; flat: true
+            visible: settingsShell.width >= 1000
+            onClicked: if (typeof window !== "undefined") Qt.callLater(window.setAdvancedSettings, false)
+        }
+        Button {
             id: doneButton
             objectName: "desktopSettingsDone"
             anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter
@@ -363,7 +382,7 @@ FocusScope {
                 radius: 5; color: doneButton.down ? "#364253" : doneButton.hovered ? "#34404e" : "#292f38"
                 border.color: doneButton.visualFocus ? "#9bcfff" : "#4a515c"
             }
-            onClicked: if (settingsShell.Window.window && settingsShell.Window.window.showHome) settingsShell.Window.window.showHome()
+            onClicked: if (settingsShell.Window.window && settingsShell.Window.window.closeSettings) settingsShell.Window.window.closeSettings()
             Keys.onTabPressed: settingsShell.searchFocus()
             Keys.onBacktabPressed: if (settingsShell.searching) results.forceActiveFocus(Qt.BacktabFocusReason); else if (settingsShell.activeRow) settingsShell.focusRow(settingsShell.activeRow); else settingsShell.focusContent()
         }
@@ -502,7 +521,7 @@ FocusScope {
     Component.onDestruction: {
         // Also save preferences on destruction, since we won't get a
         // deactivating callback if the user just closes Moonlight
-        StreamingPreferences.save()
+        settingsShell.savePreferences()
     }
 
     Column {
@@ -850,7 +869,7 @@ FocusScope {
                     ConsoleSettingRow {
                         width: parent.width
                         objectName: "frameRateRow"
-                        description: settingsShell.desktopPreferences ? qsTr("Choose how many frames per second the host should send.") : ""
+                        description: qsTr("How many pictures the PC sends each second. Higher looks smoother and needs a faster connection.")
                         labelItem: ConsoleText { text: qsTr("Frame rate") }
                         editor: AutoResizingComboBox {
                         property int lastIndexValue
@@ -1092,7 +1111,7 @@ FocusScope {
                 ConsoleSettingRow {
                     width: parent.width
                     description: settingsShell.desktopPreferences ?
-                        qsTr("Automatic selects a compatible codec for the host and client.") + "\n\n" + codecComboBox.ToolTip.text : ""
+                        qsTr("How the picture is compressed on its way here. Automatic selects a compatible codec for the host and client.") + "\n\n" + codecComboBox.ToolTip.text : ""
                     labelItem: ConsoleText {
                     width: parent.width
                     id: resVCCTitle
@@ -1195,7 +1214,7 @@ FocusScope {
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
                     ToolTip.text: enabled ?
-                                      qsTr("Good for streaming desktop and text-heavy games, but not recommended for fast-paced games.")
+                                      qsTr("Makes small text and thin colored lines sharper, using more of your network. Good for streaming desktop and text-heavy games, but not recommended for fast-paced games.")
                                     :
                                       qsTr("YUV 4:4:4 is not supported on this PC.")
                 }
@@ -1489,7 +1508,7 @@ FocusScope {
                         onToggled: StreamingPreferences.enableVsync = checked
                         ToolTip.delay: 1000
                         ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                        ToolTip.text: qsTr("Disabling V-Sync allows sub-frame rendering latency, but it can display visible tearing")
+                        ToolTip.text: qsTr("Keeps the picture whole while it moves. Leave on unless you want the shortest possible delay. Disabling V-Sync allows sub-frame rendering latency, but it can display visible tearing")
                     }
 
                     ConsoleCheckBox {
@@ -1502,7 +1521,7 @@ FocusScope {
                         onToggled: StreamingPreferences.smoothVrrFrameTiming = checked
                         ToolTip.delay: 1000
                         ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                        ToolTip.text: qsTr("With VRR, smooths small variations in host frame timing. On a fixed-refresh display, shows one frame per refresh and keeps a refresh of buffer only while frames need it; timing inside a refresh is left to the compositor.") + "\n\n" +
+                        ToolTip.text: qsTr("Evens out small stutters. Leave on for the smoothest motion. With VRR, smooths small variations in host frame timing. On a fixed-refresh display, shows one frame per refresh and keeps a refresh of buffer only while frames need it; timing inside a refresh is left to the compositor.") + "\n\n" +
                                       qsTr("Off follows host timestamps with VRR and hands each frame to the compositor as soon as it is ready on fixed refresh.")
                     }
 
@@ -1536,7 +1555,7 @@ FocusScope {
                         }
                         ToolTip.delay: 1000
                         ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                        ToolTip.text: qsTr("For a VRR display. With V-Sync, frames are presented as they arrive in borderless fullscreen, and the maximum frame rate becomes the below-refresh preset, such as 116 FPS at 120 Hz. Custom rates are preserved.")
+                        ToolTip.text: qsTr("Turn on if your screen has G-SYNC, FreeSync, VRR or ProMotion. The screen then follows the game, which looks smoother. With V-Sync, frames are presented as they arrive in borderless fullscreen, and the maximum frame rate becomes the below-refresh preset, such as 116 FPS at 120 Hz. Custom rates are preserved.")
                     }
 
                     Timer {
@@ -1572,7 +1591,7 @@ FocusScope {
                         onToggled: StreamingPreferences.ultraLowLatencyVrr = checked
                         ToolTip.delay: 1000
                         ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                        ToolTip.text: qsTr("Use native low-latency presentation where supported. With V-Sync off, tearing presentation takes priority on outputs that can show a due frame sooner.")
+                        ToolTip.text: qsTr("Shortens the delay between your input and the picture, with slightly less even motion. Uses native low-latency presentation where supported. With V-Sync off, tearing presentation takes priority on outputs that can show a due frame sooner.")
                     }
                 }
 
@@ -1613,7 +1632,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 10000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("Holds an AMD GPU at its high-performance clocks for the whole stream so it cannot drop its clocks between frames, which can delay when the display shows a frame that was ready on time. Uses more power and reduces battery life. Has no effect if GPU clocks are already set manually.") + "\n\n" +
+                    ToolTip.text: qsTr("Can reduce stutter on AMD graphics. Leave off on battery. Holds an AMD GPU at its high-performance clocks for the whole stream so it cannot drop its clocks between frames, which can delay when the display shows a frame that was ready on time. Uses more power and reduces battery life. Has no effect if GPU clocks are already set manually.") + "\n\n" +
                                   qsTr("Takes effect at the start of the next stream.")
                 }
 
@@ -1642,7 +1661,7 @@ FocusScope {
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
                     ToolTip.text: enabled ?
-                                      qsTr("The stream will be HDR-capable, but some games may require an HDR monitor on your host PC to enable HDR mode.")
+                                      qsTr("Brighter highlights and richer color in games that support it. The stream will be HDR-capable, but some games may require an HDR monitor on your host PC to enable HDR mode.")
                                     :
                                       qsTr("HDR streaming is not supported on this PC.")
                 }
@@ -1664,6 +1683,7 @@ FocusScope {
                 ConsoleCheckBox {
                     id: traceVrrFramesCheckBox
                     text: qsTr("Trace frame pacing for debugging")
+                    description: qsTr("Records how each frame was timed, for a bug report about stutter. Leave off for normal play.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.traceVrrFrames
                     onCheckedChanged: StreamingPreferences.traceVrrFrames = checked
@@ -1734,6 +1754,7 @@ FocusScope {
                 spacing: 0
 
                 ConsoleSettingRow {
+                    description: qsTr("Choose what is connected to this device. Stereo suits headphones and most TVs. Pick surround only if you have the speakers for it.")
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -1794,7 +1815,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("You must restart any game currently in progress for this setting to take effect")
+                    ToolTip.text: qsTr("Keeps the PC in the other room quiet while you play here. You must restart any game currently in progress for this setting to take effect")
                 }
 
                 ConsoleCheckBox {
@@ -1833,6 +1854,7 @@ FocusScope {
                     id: optimizeGameSettingsCheck
                     width: parent.width
                     text: qsTr("Optimize game settings for streaming")
+                    description: qsTr("Lets the PC change a game's own graphics settings to suit this stream. Turn off if you prefer the settings you chose in the game.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.gameOptimizations
                     onCheckedChanged: {
@@ -1880,14 +1902,25 @@ FocusScope {
                 }
 
                 ConsoleCheckBox {
+                    objectName: "advancedSettingsRow"
+                    width: parent.width
+                    text: qsTr("Show advanced settings")
+                    description: qsTr("Turn off to go back to the short list of settings. Everything you changed here is kept.")
+                    checked: StreamingPreferences.uiAdvancedSettings
+                    onClicked: if (!checked && typeof window !== "undefined") Qt.callLater(window.setAdvancedSettings, false)
+                }
+
+                ConsoleCheckBox {
                     width: parent.width
                     text: qsTr("Reduce interface motion")
+                    description: qsTr("Removes animations from the app's own menus. Games are not affected.")
                     checked: StreamingPreferences.uiReducedMotion
                     objectName: "reduceMotionRow"
                     onCheckedChanged: StreamingPreferences.uiReducedMotion = checked
                 }
 
                 ConsoleSettingRow {
+                    description: qsTr("The language of this app. Games keep their own language.")
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -2065,6 +2098,7 @@ FocusScope {
                 }
 
                 ConsoleSettingRow {
+                    description: qsTr("How this app's own window opens. How games are shown is set under Video.")
                     visible: SystemProperties.hasDesktopEnvironment
                     width: parent.width
                     labelItem: ConsoleText {
@@ -2135,6 +2169,7 @@ FocusScope {
                     id: connectionWarningsCheck
                     width: parent.width
                     text: qsTr("Show connection quality warnings")
+                    description: qsTr("Shows a message during play when the network is too slow or unstable to keep up.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.connectionWarnings
                     onCheckedChanged: {
@@ -2146,6 +2181,7 @@ FocusScope {
                     id: hideVrrBufferWarningsCheck
                     width: parent.width
                     text: qsTr("Hide adaptive buffer limit warnings")
+                    description: qsTr("Hides the message that appears when uneven frames need more smoothing than your settings allow.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.hideVrrBufferWarnings
                     onCheckedChanged: {
@@ -2157,6 +2193,7 @@ FocusScope {
                     id: configurationWarningsCheck
                     width: parent.width
                     text: qsTr("Show configuration warnings")
+                    description: qsTr("Tells you before a stream starts when your settings do not fit this device or PC.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.configurationWarnings
                     onCheckedChanged: {
@@ -2235,7 +2272,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 10000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("This enables seamless mouse control without capturing the client's mouse cursor. It is ideal for remote desktop usage but will not work in most games.") + " " +
+                    ToolTip.text: qsTr("Best for using the desktop, not for games. This enables seamless mouse control without capturing the client's mouse cursor. It is ideal for remote desktop usage but will not work in most games.") + " " +
                                   qsTr("You can toggle this while streaming using Ctrl+Alt+Shift+M.") + "\n\n" +
                                   qsTr("NOTE: Due to a bug in GeForce Experience, this option may not work properly if your host PC has multiple monitors.")
                 }
@@ -2286,6 +2323,7 @@ FocusScope {
                     hoverEnabled: true
                     width: parent.width
                     text: qsTr("Swap left and right mouse buttons")
+                    description: qsTr("Makes the left button act as the right one on the PC, and the other way around.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.swapMouseButtons
                     onCheckedChanged: {
@@ -2298,6 +2336,7 @@ FocusScope {
                     hoverEnabled: true
                     width: parent.width
                     text: qsTr("Reverse mouse scrolling direction")
+                    description: qsTr("Turn on if scrolling moves the page the opposite way from what you expect.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.reverseScrollDirection
                     onCheckedChanged: {
@@ -2333,7 +2372,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("This switches gamepads into a Nintendo-style button layout")
+                    ToolTip.text: qsTr("Turn on if A and B, or X and Y, feel reversed. This switches gamepads into a Nintendo-style button layout")
                 }
 
                 ConsoleCheckBox {
@@ -2358,6 +2397,7 @@ FocusScope {
                     hoverEnabled: true
                     width: parent.width
                     text: qsTr("Enable mouse control with gamepads by holding the 'Start' button")
+                    description: qsTr("Hold Start for a moment to move the PC's pointer with the stick. Hold it again to go back to normal controls.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.gamepadMouse
                     onCheckedChanged: {
@@ -2416,7 +2456,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("Asks the firmware for the raw IMU and advertises motion to the host; the host decides when it wants the reports.")
+                    ToolTip.text: qsTr("Lets you aim by tilting the controller in games that support it. Asks the firmware for the raw IMU and advertises motion to the host; the host decides when it wants the reports.")
                 }
 
                 ConsoleCheckBox {
@@ -2434,11 +2474,12 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("Sends the left pad as finger 0 in the left half and the right pad as finger 1 in the right half of one touchpad, which a DualShock 4 emulation splits back.") + " " +
+                    ToolTip.text: qsTr("Makes both trackpads usable in games made for PlayStation controllers. Sends the left pad as finger 0 in the left half and the right pad as finger 1 in the right half of one touchpad, which a DualShock 4 emulation splits back.") + " " +
                                   qsTr("Turn it off only for a host that understands two touchpads.")
                 }
 
                 ConsoleSettingRow {
+                    description: qsTr("What the buttons on the back of the controller do in games. Paddles suits most games.")
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -2544,7 +2585,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("A rumble from the host is refreshed on the controller every 40 ms until this time passes, then the motors stop; choose Unlimited only when the host reliably sends a stop.")
+                    ToolTip.text: qsTr("How long the controller keeps vibrating if the PC never says to stop. A rumble from the host is refreshed on the controller every 40 ms until this time passes, then the motors stop; choose Unlimited only when the host reliably sends a stop.")
                 }
                 }
 
@@ -2563,7 +2604,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("Divides each stick axis by the largest deflection seen this session and clamps to the unit circle. Off by default: Steam's own calibration expects the controller's native range.")
+                    ToolTip.text: qsTr("Turn on if a stick pushed all the way does not reach full speed in a game. Divides each stick axis by the largest deflection seen this session and clamps to the unit circle. Off by default: Steam's own calibration expects the controller's native range.")
                 }
 
                 ConsoleSettingRow {
@@ -2618,7 +2659,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("Bluetooth LE only: added to the gain of Steam's trackpad tick and click commands, clamped to the firmware's +6 dB ceiling. USB and puck links are not affected.")
+                    ToolTip.text: qsTr("Makes trackpad clicks feel stronger. Bluetooth LE only: added to the gain of Steam's trackpad tick and click commands, clamped to the firmware's +6 dB ceiling. USB and puck links are not affected.")
                 }
                 }
 
@@ -2674,7 +2715,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("Bluetooth LE only: Steam's slide texture is 400 us pulses with no gain field, so this lengthens their on-time instead. Stops are untouched.")
+                    ToolTip.text: qsTr("Makes sliding on a trackpad feel stronger. Bluetooth LE only: Steam's slide texture is 400 us pulses with no gain field, so this lengthens their on-time instead. Stops are untouched.")
                 }
                 }
 
@@ -2726,7 +2767,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("Bluetooth LE only: written as the firmware's haptic master gain setting (76) with the link's own settings and cleared at stream end. Steam never writes it; if the firmware honours it, everything gets stronger and the two knobs above are unnecessary.")
+                    ToolTip.text: qsTr("Makes all vibration stronger. Bluetooth LE only: written as the firmware's haptic master gain setting (76) with the link's own settings and cleared at stream end. Steam never writes it; if the firmware honours it, everything gets stronger and the two knobs above are unnecessary.")
                 }
                 }
             }
@@ -2746,6 +2787,7 @@ FocusScope {
                 spacing: 0
 
                 ConsoleSettingRow {
+                    description: qsTr("What turns the video from the PC back into a picture. Automatic is right for almost everyone. Software works on any device but is slower and uses more battery.")
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -2795,6 +2837,7 @@ FocusScope {
                 }
 
                 ConsoleSettingRow {
+                    description: qsTr("How the picture is drawn on this device. Leave on Automatic unless the screen stays black or shows glitches.")
                     visible: SystemProperties.isDarwin
                     width: parent.width
                     labelItem: ConsoleText {
@@ -2866,6 +2909,7 @@ FocusScope {
                     id: enableMdns
                     width: parent.width
                     text: qsTr("Automatically find PCs on the local network (Recommended)")
+                    description: qsTr("Lists gaming PCs on your network by themselves. When off, you add each PC by its address.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.enableMdns
                     onCheckedChanged: {
@@ -2887,6 +2931,7 @@ FocusScope {
                     id: detectNetworkBlocking
                     width: parent.width
                     text: qsTr("Automatically detect blocked connections (Recommended)")
+                    description: qsTr("When connecting fails, checks whether a firewall or router is blocking it and tells you which connection is affected.")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: StreamingPreferences.detectNetworkBlocking
                     onCheckedChanged: {

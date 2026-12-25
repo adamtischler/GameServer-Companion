@@ -10,6 +10,7 @@ import StreamingPreferences 1.0
 import SystemProperties 1.0
 import SdlGamepadKeyNavigation 1.0
 import "ConsoleStyle.js" as Style
+import "StreamQuality.js" as StreamQuality
 
 CenteredGridView {
     property ComputerModel computerModel : createModel()
@@ -17,6 +18,25 @@ CenteredGridView {
     property bool startupRestorePending: true
     readonly property string rememberedStatus: selectedHost.uuid === StreamingPreferences.uiLastHostUuid && !selectedHost.online ?
         qsTr("%1 is unavailable. Use Options to wake it, or choose another PC.").arg(selectedHost.name) : ""
+
+    // Connecting is the point of this page. The PC's start screen, or whatever
+    // is already running, is where games are chosen.
+    function connectHost(row) {
+        var target = computerModel.startTarget(row)
+        if (!target.appId) return openHost(row, false, true)
+        startupRestorePending = false
+        var host = computerModel.get(row)
+        StreamingPreferences.rememberUiSelection(host.uuid, 0)
+        StreamQuality.apply(StreamingPreferences, SystemProperties)
+        var session = computerModel.createStartSession(row)
+        if (!session) return false
+        var component = Qt.createComponent("StreamSegue.qml")
+        stackView.push(component.createObject(stackView, {
+            "appName": target.name, "appId": target.appId, "session": session,
+            "isResume": target.resume, "hostHasStartScreen": !!host.hasStartScreen
+        }))
+        return true
+    }
     function openHost(row, allApps, automatic) {
         var host = computerModel.get(row)
         if (!host.online || !host.paired || !host.serverSupported) return false
@@ -29,20 +49,22 @@ CenteredGridView {
         }))
         return true
     }
-    function openRememberedHost() {
-        var row = computerModel.indexOfUuid(StreamingPreferences.uiLastHostUuid)
-        if (row < 0) return false
-        currentIndex = row
-        return openHost(row, false, true)
+    // The library of the selected PC, or of the one used last.
+    function openLibrary() {
+        if (openHost(currentIndex, false, true)) return true
+        return openHost(computerModel.indexOfUuid(StreamingPreferences.uiLastHostUuid), false, true)
     }
     function tryStartupRestore() {
         if (!startupRestorePending || StackView.status !== StackView.Active) return
         if (typeof window !== "undefined" && window.popupHasFocus()) return
         var row = computerModel.indexOfUuid(StreamingPreferences.uiLastHostUuid)
-        if (row >= 0 && !computerModel.get(row).statusUnknown) {
-            openRememberedHost()
-            startupRestorePending = false
-        }
+        if (row < 0 || computerModel.get(row).statusUnknown) return
+        currentIndex = row
+        startupRestorePending = false
+        // A PC with nothing to start by itself still opens at its games.
+        if (!computerModel.startTarget(row).appId) openHost(row, false, true)
+        else if (StreamingPreferences.uiAutoConnect) connectHost(row)
+        else refreshHost()
     }
     Connections {
         target: pcGrid.computerModel
@@ -56,9 +78,23 @@ CenteredGridView {
     ConsoleBackdrop { parent: pcGrid; anchors.fill: parent; z: -1 }
     readonly property real uiScale: Style.windowScale(Window.window)
     property var selectedHost: ({})
+    property var startTarget: ({})
     readonly property bool optionsAvailable: count > 0 && !addingPc
     readonly property bool addingPc: footerItem && footerItem.button.activeFocus
-    readonly property string primaryVerb: count === 0 || addingPc ? qsTr("Add PC") : !selectedHost.online ? qsTr("Wake") : !selectedHost.paired ? qsTr("Pair") : qsTr("Open")
+    readonly property bool hostReady: !!selectedHost.online && !!selectedHost.paired
+    readonly property string hostVerb: !selectedHost.online ? qsTr("Wake") : !selectedHost.paired ? qsTr("Pair") : startTarget.appId ? qsTr("Connect") : qsTr("Open games")
+    readonly property string primaryVerb: count === 0 || addingPc ? qsTr("Add PC") :
+        gamesButton.activeFocus ? qsTr("Open games") : moreButton.activeFocus ? qsTr("Options") : hostVerb
+    readonly property string hostStatus: {
+        if (rememberedStatus) return rememberedStatus
+        if (selectedHost.statusUnknown) return qsTr("Looking for this PC…")
+        if (!selectedHost.online) return selectedHost.wakeable ? qsTr("Asleep or turned off. Wake it, then connect.") : qsTr("Turned off or not on this network. Turn it on to connect.")
+        if (!selectedHost.paired) return qsTr("Pair once, and this device can connect from then on.")
+        if (startTarget.resume) return selectedHost.hasStartScreen && startTarget.name === "GameServer" ? qsTr("GameServer is open and waiting for you.") : qsTr("%1 is running. Connect to carry on where you left off.").arg(startTarget.name)
+        if (selectedHost.hasStartScreen) return qsTr("Ready. GameServer opens first, and you pick a game there.")
+        if (startTarget.appId) return qsTr("Ready. Opens %1 on this PC.").arg(startTarget.name)
+        return qsTr("Ready. Choose a game to start.")
+    }
     function focusContent() {
         if (count === 0 && footerItem) footerItem.button.forceActiveFocus()
         else if (currentItem) currentItem.forceActiveFocus()
@@ -71,35 +107,98 @@ CenteredGridView {
     })
     function primaryAction() {
         if (count === 0 || addingPc) addPcDialog.open()
+        else if (gamesButton.activeFocus) gamesButton.clicked()
+        else if (moreButton.activeFocus) moreButton.clicked()
         else if (currentItem) currentItem.activateHost()
     }
     function optionsAction() { if (currentItem && !addingPc) currentItem.openOptions(false) }
     Keys.onMenuPressed: optionsAction()
-    function refreshHost() { selectedHost = computerModel.get(currentIndex) }
+    function refreshHost() {
+        selectedHost = computerModel.get(currentIndex)
+        startTarget = computerModel.startTarget(currentIndex)
+    }
     function refreshAfterModelChange() {
         // A reset or reorder can replace the host at an unchanged row number.
         refreshHost()
         tryStartupRestore()
     }
     onCurrentIndexChanged: refreshHost()
+    Rectangle {
+        parent: pcGrid; z: -1
+        width: parent.width; height: hero.y + hero.height + Style.px(24, pcGrid.Window.window)
+        gradient: Gradient { GradientStop { position: 0; color: "#16203A" } GradientStop { position: 1; color: Style.background } }
+    }
     Column {
+        id: hero
         parent: pcGrid
         x: Style.px(64, pcGrid.Window.window)
-        y: pcGrid.cardY + Style.px(176 + 24, pcGrid.Window.window)
+        y: Math.max(Style.px(20, pcGrid.Window.window), Math.round((pcGrid.height - height - tilesHeight) * 0.4))
+        readonly property real tilesHeight: Style.px(28 + 40 + 16 + 120, pcGrid.Window.window)
         width: parent.width - 2 * x; spacing: Style.px(12, pcGrid.Window.window)
-        ConsoleText { width: parent.width; role: "display"; text: pcGrid.count === 0 || pcGrid.addingPc ? qsTr("Add a PC") : pcGrid.selectedHost.name || qsTr("PCs"); elide: Text.ElideRight }
         ConsoleText {
-            width: parent.width; role: "secondary"; wrapMode: Text.Wrap
-            text: pcGrid.count === 0 ? qsTr("PCs on your network will appear here. You can also enter an address.") : pcGrid.addingPc ? qsTr("Enter the address of your gaming PC.") : pcGrid.rememberedStatus || (pcGrid.selectedHost.online ? qsTr("Ready to connect") : qsTr("Wake your PC, or choose another host."))
+            width: parent.width; role: "display"; textFormat: Text.PlainText; elide: Text.ElideRight
+            text: pcGrid.count === 0 || pcGrid.addingPc ? qsTr("Add a PC") : pcGrid.selectedHost.name || qsTr("PCs")
+        }
+        ConsoleText {
+            objectName: "hostStatus"
+            width: Math.min(parent.width, Style.px(760, pcGrid.Window.window)); role: "secondary"; wrapMode: Text.Wrap; textFormat: Text.PlainText
+            text: pcGrid.count === 0 ? qsTr("PCs running GameServer on your network appear here by themselves. You can also enter an address.") : pcGrid.addingPc ? qsTr("Enter the address of your gaming PC.") : pcGrid.hostStatus
+        }
+        Row {
+            id: hostActions
+            objectName: "hostActions"
+            topPadding: Style.px(12, pcGrid.Window.window)
+            spacing: Style.px(12, pcGrid.Window.window)
+            opacity: pcGrid.addingPc ? 0.4 : 1
+            visible: pcGrid.count > 0
+            ConsoleButton {
+                id: connectButton; objectName: "connectButton"
+                primary: true
+                text: pcGrid.hostVerb
+                height: Style.px(60, pcGrid.Window.window)
+                width: Math.max(Style.px(240, pcGrid.Window.window), implicitWidth)
+                font.pixelSize: Style.typeSize("heading", pcGrid.Window.window)
+                enabled: pcGrid.hostReady || !!pcGrid.selectedHost.wakeable || !!pcGrid.selectedHost.online
+                onClicked: if (pcGrid.currentItem) pcGrid.currentItem.activateHost()
+                KeyNavigation.right: gamesButton.visible ? gamesButton : moreButton
+                Keys.onUpPressed: if (typeof window !== "undefined") window.focusNavigation()
+                Keys.onDownPressed: pcGrid.focusContent()
+            }
+            ConsoleButton {
+                id: gamesButton; objectName: "gamesButton"
+                visible: pcGrid.hostReady && !!pcGrid.startTarget.appId
+                text: qsTr("Games")
+                height: connectButton.height
+                onClicked: pcGrid.openHost(pcGrid.currentIndex, false, true)
+                KeyNavigation.left: connectButton; KeyNavigation.right: moreButton
+                Keys.onUpPressed: if (typeof window !== "undefined") window.focusNavigation()
+                Keys.onDownPressed: pcGrid.focusContent()
+            }
+            ConsoleButton {
+                id: moreButton; objectName: "hostOptionsButton"
+                text: qsTr("Options")
+                height: connectButton.height
+                onClicked: pcGrid.optionsAction()
+                KeyNavigation.left: gamesButton.visible ? gamesButton : connectButton
+                Keys.onUpPressed: if (typeof window !== "undefined") window.focusNavigation()
+                Keys.onDownPressed: pcGrid.focusContent()
+            }
         }
     }
-    readonly property real cardY: Math.max(Style.px(24, Window.window), Math.min(Style.px(178, Window.window), height - Style.px(300, Window.window)))
+    ConsoleText {
+        id: tilesHeading
+        parent: pcGrid
+        x: hero.x; y: pcGrid.cardY - height - Style.px(12, pcGrid.Window.window)
+        role: "caption"; text: qsTr("Your PCs"); visible: pcGrid.count > 0
+    }
+    readonly property real cardHeight: Style.px(120, Window.window)
+    readonly property real cardY: hero.y + hero.height + Style.px(28 + 40, Window.window)
     footer: Item {
         width: pcGrid.cellWidth; height: pcGrid.height
         property alias button: addPcTile
         ConsoleButton {
             id: addPcTile; focus: false; objectName: "addPcTile"
-            width: Style.px(296, pcGrid.Window.window); height: Style.px(176, pcGrid.Window.window)
+            width: Style.px(248, pcGrid.Window.window); height: pcGrid.cardHeight
             y: pcGrid.cardY; text: qsTr("+ Add PC"); textOnly: true
             background: Rectangle {
                 color: addPcTile.focusVisible || addPcTile.hovered ? Style.control : Style.surface
@@ -115,7 +214,7 @@ CenteredGridView {
     Rectangle {
         parent: pcGrid; anchors.fill: parent; color: Style.background; z: 10
         visible: pcGrid.startupRestorePending && StreamingPreferences.uiLastHostUuid.length > 0 && pcGrid.computerModel.indexOfUuid(StreamingPreferences.uiLastHostUuid) >= 0
-        ConsoleText { anchors.centerIn: parent; role: "title"; text: qsTr("Connecting to your PC…") }
+        ConsoleText { anchors.centerIn: parent; role: "title"; text: qsTr("Looking for your PC…") }
     }
     Keys.onPressed: startupRestorePending = false
     id: pcGrid
@@ -125,7 +224,7 @@ CenteredGridView {
     minMargin: Style.px(64, Window.window)
     horizontalMargin: minMargin
     flow: GridView.FlowTopToBottom
-    cellWidth: Style.px(320, Window.window); cellHeight: height
+    cellWidth: Style.px(268, Window.window); cellHeight: height
     boundsBehavior: Flickable.StopAtBounds
     objectName: qsTr("Computers")
 
@@ -218,13 +317,13 @@ CenteredGridView {
         Rectangle {
             id: pcCard
             x: 0; y: pcGrid.cardY
-            width: Style.px(296, pcGrid.Window.window); height: Style.px(176, pcGrid.Window.window)
+            width: Style.px(248, pcGrid.Window.window); height: pcGrid.cardHeight
             radius: Style.px(6, pcGrid.Window.window)
             color: pcTile.hovered ? Style.control : Style.surface
             border.width: 1
             border.color: pcGrid.currentIndex === index && !pcGrid.addingPc ? Style.muted : Style.outline
             Row {
-                x: Style.px(24, pcGrid.Window.window); y: Style.px(24, pcGrid.Window.window); spacing: Style.px(8, pcGrid.Window.window)
+                x: Style.px(16, pcGrid.Window.window); y: Style.px(16, pcGrid.Window.window); spacing: Style.px(8, pcGrid.Window.window)
                 Rectangle { width: Style.px(8, pcGrid.Window.window); height: width; radius: width/2; color: model.online ? Style.ok : Style.caption; anchors.verticalCenter: parent.verticalCenter }
                 ConsoleText { role: "caption"; text: model.statusUnknown ? qsTr("Checking…") : !model.online ? qsTr("Offline") : !model.paired ? qsTr("Pairing required") : qsTr("Online") }
             }
@@ -233,7 +332,7 @@ CenteredGridView {
                 anchors.margins: Style.px(6, pcGrid.Window.window)
                 visible: !!pcGrid.Window.window && pcGrid.Window.window.desktopBrowsing === true
                 focusPolicy: Qt.NoFocus
-                text: "⋯"
+                contentItem: ConsoleText { text: "⋯"; font.pixelSize: Style.typeSize("heading", pcGrid.Window.window); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 Accessible.name: qsTr("Options for %1").arg(model.name)
                 ToolTip.text: Accessible.name
                 ToolTip.visible: hovered
@@ -242,12 +341,12 @@ CenteredGridView {
             }
             ConsoleText {
                 anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                anchors.margins: Style.px(24, pcGrid.Window.window)
-                role: "heading"; text: model.name; maximumLineCount: 2; wrapMode: Text.Wrap; elide: Text.ElideRight
+                anchors.margins: Style.px(16, pcGrid.Window.window)
+                role: "body"; font.weight: Font.Medium; textFormat: Text.PlainText; text: model.name; maximumLineCount: 2; wrapMode: Text.Wrap; elide: Text.ElideRight
             }
             ConsoleFocus { focused: pcGrid.currentItem && pcGrid.currentItem.activeFocus && pcGrid.currentIndex === index; radius: parent.radius }
         }
-        Keys.onUpPressed: if (typeof window !== "undefined") window.focusNavigation()
+        Keys.onUpPressed: connectButton.enabled ? connectButton.forceActiveFocus() : moreButton.forceActiveFocus()
         Keys.onLeftPressed: pcGrid.moveCurrentIndexLeft()
         Keys.onRightPressed: {
             if (index === pcGrid.count - 1 && pcGrid.footerItem) {
@@ -319,9 +418,11 @@ CenteredGridView {
         onClicked: {
             pcGrid.currentIndex = index
             forceActiveFocus()
-            if (pcGrid.Window.window && pcGrid.Window.window.desktopBrowsing) activateHost()
+            // One click chooses a PC that Connect can start. Starting a stream
+            // takes over the screen, so it needs the button or a double-click.
+            if (pcGrid.Window.window && pcGrid.Window.window.desktopBrowsing && !pcGrid.startTarget.appId) activateHost()
         }
-        onDoubleClicked: if (!pcGrid.Window.window || !pcGrid.Window.window.desktopBrowsing) activateHost()
+        onDoubleClicked: if (!pcGrid.Window.window || !pcGrid.Window.window.desktopBrowsing || pcGrid.startTarget.appId) activateHost()
         Keys.onReturnPressed: activateHost()
         Keys.onEnterPressed: activateHost()
         Keys.onSpacePressed: activateHost()
@@ -335,8 +436,7 @@ CenteredGridView {
                     errorDialog.open()
                 }
                 else if (model.paired) {
-                    // go to game view
-                    pcGrid.openHost(index, false, false)
+                    pcGrid.connectHost(index)
                 }
                 else {
                     var pin = computerModel.generatePinString()

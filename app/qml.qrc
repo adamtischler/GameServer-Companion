@@ -24,6 +24,10 @@
         <file>gui/GameShelf.qml</file>
         <file>gui/GameStreamProfile.qml</file>
         <file>gui/SettingsView.qml</file>
+        <file>gui/SimpleSettings.qml</file>
+        <file>gui/SimpleChoiceRow.qml</file>
+        <file>gui/StreamQuality.js</file>
+        <file>gui/InstallGames.qml</file>
         <file>gui/DesktopSettingHint.qml</file>
         <file>gui/DesktopSettingsResults.qml</file>
         <file>gui/PyroWaveCalibrationDialog.qml</file>

@@ -295,6 +295,11 @@ void StreamingPreferences::reload()
                                                                                                                  : UIDisplayMode::UI_MAXIMIZED)).toInt());
     uiLastHostUuid = settings.value("ui/lastHostUuid").toString();
     uiReducedMotion = settings.value("ui/reducedMotion", false).toBool();
+    uiAdvancedSettings = settings.value("ui/advancedSettings", false).toBool();
+    uiAutoConnect = settings.value("ui/autoConnect", false).toBool();
+    // Match the screen on a new installation, but never change the picture
+    // settings somebody has already saved.
+    uiPictureMode = qBound(0, settings.value("ui/pictureMode", settings.contains(SER_WIDTH) ? 0 : 1).toInt(), 3);
     uiControllerFullscreen = settings.value("ui/controllerFullscreen", true).toBool();
     language = static_cast<Language>(settings.value(SER_LANGUAGE,
                                                     static_cast<int>(Language::LANG_AUTO)).toInt());
@@ -518,6 +523,9 @@ void StreamingPreferences::save()
     settings.setValue(SER_UIDISPLAYMODE, static_cast<int>(uiDisplayMode));
     settings.setValue("ui/lastHostUuid", uiLastHostUuid);
     settings.setValue("ui/reducedMotion", uiReducedMotion);
+    settings.setValue("ui/advancedSettings", uiAdvancedSettings);
+    settings.setValue("ui/autoConnect", uiAutoConnect);
+    settings.setValue("ui/pictureMode", uiPictureMode);
     settings.setValue("ui/controllerFullscreen", uiControllerFullscreen);
     settings.setValue(SER_LANGUAGE, static_cast<int>(language));
     settings.setValue(SER_DEFAULTVER, CURRENT_DEFAULT_VER);
@@ -618,9 +626,14 @@ QVariantList StreamingPreferences::getFpsChoices(const QVariantList& refreshRate
     return result;
 }
 
+int StreamingPreferences::maximumFps(int refreshHz) const
+{
+    return enableVrr ? VrrRatePolicy::vrrRateForRefresh(refreshHz) : refreshHz;
+}
+
 bool StreamingPreferences::isMaximumFpsPreset(int selectedFps, int refreshHz) const
 {
-    return refreshHz > 1 && selectedFps == (enableVrr ? VrrRatePolicy::vrrRateForRefresh(refreshHz) : refreshHz);
+    return refreshHz > 1 && selectedFps == maximumFps(refreshHz);
 }
 
 int StreamingPreferences::resolvePresetFps(int selectedFps, int refreshHz) const

@@ -19,7 +19,7 @@ T.Button {
     function activateSetting() { clicked() }
     Keys.onPressed: function(event) { event.accepted = settingsNavigation ? settingsNavigation.handleRowKey(control, event) : false }
     property bool primary: false
-    property bool selected: primary
+    property bool selected: false
     property bool textOnly: false
     property bool rail: false
     property int textAlignment: Text.AlignHCenter
@@ -34,13 +34,14 @@ T.Button {
     font.family: "Inter"
     font.pixelSize: Style.typeSize("body", Window.window)
     font.weight: Font.Medium
+    font.capitalization: Font.MixedCase
     activeFocusOnTab: true
     hoverEnabled: true
     contentItem: Text {
         text: control.text
         font: control.font
         renderType: Text.NativeRendering
-        color: !control.enabled ? Style.disabled : control.focusVisible || control.selected ? Style.text : Style.muted
+        color: !control.enabled ? Style.disabled : control.primary || control.focusVisible || control.selected ? Style.text : Style.muted
         horizontalAlignment: control.textAlignment
         verticalAlignment: Text.AlignVCenter
     }
@@ -54,7 +55,8 @@ T.Button {
     }
     background: Rectangle {
         radius: Style.px(6, control.Window.window)
-        color: control.down ? Qt.lighter(Style.control, 1.65) : control.hovered || control.focusVisible ? Qt.lighter(Style.control, 1.3) : control.selected ? Style.raised : control.textOnly ? "transparent" : Style.control
+        color: control.primary && control.enabled ? (control.down ? Style.primaryDown : control.hovered || control.focusVisible ? Style.primaryHover : Style.primary) :
+               control.down ? Qt.lighter(Style.control, 1.65) : control.hovered || control.focusVisible ? Qt.lighter(Style.control, 1.3) : control.selected ? Style.raised : control.textOnly ? "transparent" : Style.control
         ConsoleFocus { focused: control.activeFocus; radius: parent.radius }
         Rectangle {
             visible: control.selected && !control.focusVisible

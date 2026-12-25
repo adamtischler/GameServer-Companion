@@ -101,15 +101,29 @@ ApplicationWindow {
             SdlGamepadKeyNavigation.requestWindowActivation(window)
     }
 
+    function isSettings(page) { return page instanceof SettingsView || page instanceof SimpleSettings }
     function focusNavigation() {
-        if (stackView.currentItem instanceof SettingsView) settingsButton.forceActiveFocus()
+        if (isSettings(stackView.currentItem)) settingsButton.forceActiveFocus()
         else if (stackView.currentItem instanceof PcView) pcsButton.forceActiveFocus()
         else homeButton.forceActiveFocus()
     }
     function requestQuit() { quitConfirmationDialog.open() }
     function openSettings(category) {
+        if (!StreamingPreferences.uiAdvancedSettings) {
+            navigateTo(Qt.resolvedUrl("SimpleSettings.qml"), SimpleSettings)
+            return
+        }
         navigateTo(Qt.resolvedUrl("SettingsView.qml"), SettingsView)
         if (stackView.currentItem instanceof SettingsView && category !== undefined) stackView.currentItem.category = category
+    }
+    // Swaps between the short and the full settings without adding a page to
+    // go back through.
+    function setAdvancedSettings(advanced) {
+        if (StreamingPreferences.uiAdvancedSettings === advanced) return
+        StreamingPreferences.uiAdvancedSettings = advanced
+        StreamingPreferences.save()
+        if (isSettings(stackView.currentItem))
+            stackView.replace(stackView.currentItem, Qt.resolvedUrl(advanced ? "SettingsView.qml" : "SimpleSettings.qml"), StackView.Immediate)
     }
     function activateFocused() {
         var item = window.activeFocusItem
@@ -131,6 +145,7 @@ ApplicationWindow {
         if (page && typeof page.optionsAction === "function") page.optionsAction()
     }
     function showPcs() { if (toolBar.visible) stackView.pop(null, StackView.Immediate) }
+    // The games of the current PC.
     function showHome() {
         if (!toolBar.visible) return
         var library = libraryNeedsReload ? null : stackView.find(function(item) { return item instanceof AppView })
@@ -142,8 +157,15 @@ ApplicationWindow {
         }
         else {
             stackView.pop(null, StackView.Immediate)
-            if (stackView.currentItem instanceof PcView) stackView.currentItem.openRememberedHost()
+            if (stackView.currentItem instanceof PcView) stackView.currentItem.openLibrary()
         }
+    }
+    // Settings return to the page they were opened from.
+    function closeSettings() {
+        if (!isSettings(stackView.currentItem)) return
+        var library = stackView.find(function(item) { return item instanceof AppView })
+        if (libraryNeedsReload && library) showHome()
+        else stackView.pop(StackView.Immediate)
     }
     function popupHasFocus() {
         var item = window.activeFocusItem
@@ -156,11 +178,11 @@ ApplicationWindow {
     }
     function switchSection(direction) {
         if (!toolBar.visible || popupHasFocus()) return
-        var section = stackView.currentItem instanceof AppView ? 0 : stackView.currentItem instanceof SettingsView ? 1 : 2
+        var section = isSettings(stackView.currentItem) ? 2 : stackView.currentItem instanceof PcView ? 0 : 1
         section = (section + direction + 3) % 3
-        if (section === 0) showHome()
-        else if (section === 1) settingsButton.clicked()
-        else showPcs()
+        if (section === 0) showPcs()
+        else if (section === 1) showHome()
+        else settingsButton.clicked()
     }
     function controllerLabel(action) {
         if (!controllerInput && action === "triggers") return "Ctrl+PgUp / PgDn"
@@ -246,7 +268,7 @@ ApplicationWindow {
     function goBack() {
         if (PopupFocus.rejectTopModal()) return
         if (stackView.currentItem instanceof SettingsView) {
-            if (stackView.currentItem.categoryMenuFocused) showHome()
+            if (stackView.currentItem.categoryMenuFocused) closeSettings()
             else stackView.currentItem.backAction()
             return
         }
@@ -416,22 +438,22 @@ ApplicationWindow {
             anchors.fill: parent; anchors.leftMargin: window.navigationMargin; anchors.rightMargin: window.navigationMargin
             spacing: Style.px(24, window)
             Image { source: "qrc:/res/moonlight.svg"; sourceSize.width: Style.px(24, window); sourceSize.height: Style.px(24, window); visible: window.width >= 1100 }
-            ConsoleText { text: qsTr("Moonlight"); font.weight: Font.DemiBold; visible: window.width >= 1100; Layout.rightMargin: Style.px(24, window) }
+            ConsoleText { text: qsTr("GameServer"); font.weight: Font.DemiBold; visible: window.width >= 1100; Layout.rightMargin: Style.px(24, window) }
             ConsoleButton {
-                id: homeButton; text: qsTr("Home"); textOnly: true; selected: stackView.currentItem instanceof AppView
-                onClicked: window.showHome(); KeyNavigation.right: settingsButton
+                id: pcsButton; text: qsTr("Connect"); textOnly: true; selected: stackView.currentItem instanceof PcView
+                onClicked: window.showPcs(); KeyNavigation.right: homeButton
                 Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
             }
             ConsoleButton {
-                id: settingsButton; text: qsTr("Settings"); textOnly: true; selected: stackView.currentItem instanceof SettingsView
-                onClicked: window.openSettings(); KeyNavigation.left: homeButton; KeyNavigation.right: pcsButton
+                id: homeButton; text: qsTr("Games"); textOnly: true; selected: stackView.currentItem instanceof AppView || stackView.currentItem instanceof InstallGames
+                onClicked: window.showHome(); KeyNavigation.left: pcsButton; KeyNavigation.right: settingsButton
+                Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
+            }
+            ConsoleButton {
+                id: settingsButton; text: qsTr("Settings"); textOnly: true; selected: window.isSettings(stackView.currentItem)
+                onClicked: window.openSettings(); KeyNavigation.left: homeButton
                 Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
                 Shortcut { sequences: [StandardKey.Preferences]; onActivated: settingsButton.clicked() }
-            }
-            ConsoleButton {
-                id: pcsButton; text: qsTr("PCs"); textOnly: true; selected: stackView.currentItem instanceof PcView
-                onClicked: window.showPcs(); KeyNavigation.left: settingsButton
-                Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
             }
             Item { Layout.fillWidth: true }
             Rectangle { visible: window.selectedHostName.length > 0 && window.width >= 1100; Layout.preferredWidth: Style.px(8, window); Layout.preferredHeight: Style.px(8, window); radius: width/2; color: Style.ok }
@@ -439,7 +461,7 @@ ApplicationWindow {
         }
     }
     footer: Item {
-        height: visible ? Style.px(56, window) : 0; visible: toolBar.visible && !(stackView.currentItem instanceof SettingsView && stackView.currentItem.desktopPreferences)
+        height: visible ? Style.px(56, window) : 0; visible: toolBar.visible && !(window.isSettings(stackView.currentItem) && stackView.currentItem.desktopPreferences)
         RowLayout {
             visible: !window.popupHasFocus()
             anchors.fill: parent; anchors.leftMargin: window.navigationMargin; anchors.rightMargin: window.navigationMargin
@@ -566,8 +588,8 @@ ApplicationWindow {
         text: qsTr("Are you sure you want to quit?")
         // For keyboard/gamepad navigation
         initialFocusButton: Dialog.No
-        acceptText: qsTr("Quit Moonlight")
-        rejectText: qsTr("Keep playing")
+        acceptText: qsTr("Quit")
+        rejectText: qsTr("Cancel")
         onAccepted: Qt.quit()
     }
 
