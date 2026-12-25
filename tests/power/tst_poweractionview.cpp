@@ -73,10 +73,13 @@ class FakeLibrary : public QObject {
     Q_PROPERTY(bool available READ no CONSTANT)
     Q_PROPERTY(bool installAvailable READ no CONSTANT)
     Q_PROPERTY(int homeAppId READ zero CONSTANT)
+    Q_PROPERTY(bool homeIdle READ no CONSTANT)
+    Q_PROPERTY(QString runningGame READ nothing CONSTANT)
     Q_PROPERTY(QVariantList collections READ none CONSTANT)
 public:
     bool no() const { return false; }
     int zero() const { return 0; }
+    QString nothing() const { return {}; }
     QVariantList none() const { return {}; }
     Q_INVOKABLE void initialize(QObject*, const QString&) {}
     Q_INVOKABLE void refresh() {}

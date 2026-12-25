@@ -955,11 +955,6 @@ bool Session::initialize(QQuickWindow* qtWindow)
             }
         }
     }
-    SDL_DisplayMode nativeMode;
-    SDL_Rect safeArea;
-    if (StreamUtils::getNativeDesktopMode(qMax(0, SDL_GetWindowDisplayIndex(testWindow)), &nativeMode, &safeArea)) {
-        m_DisplayResolution = QSize(nativeMode.w, nativeMode.h);
-    }
     qualifyPresentation(testWindow, refresh);
     if (m_PresentationSettings.vrrDisplay) {
         // VRR uses adaptive presentation in borderless fullscreen. The saved
@@ -2060,7 +2055,7 @@ public:
         QString error;
         try {
             NvHTTP http(m_Address, m_Port, m_Certificate, true);
-            http.companionRequest("POST", CompanionApi::HomePath, "{}", 5000);
+            http.companionRequest("POST", CompanionApi::HomePath, CompanionApi::ShowHomeRequest, 5000);
         } catch (const std::exception& e) {
             error = QString::fromUtf8(e.what());
         }
@@ -2082,7 +2077,7 @@ bool Session::openHostHome()
     }
 
     QReadLocker lock(&m_Computer->lock);
-    if (!m_Computer->companion.home) {
+    if (!m_Computer->companion.home()) {
         return false;
     }
 
@@ -2120,34 +2115,6 @@ void Session::updateNotice()
     if (!m_Notice.isEmpty() && std::chrono::steady_clock::now() >= m_NoticeExpiresAt) {
         m_Notice.clear();
         m_OverlayManager.setStatusMessage(Overlay::StatusSource::Notice, "");
-    }
-}
-
-// Called in a non-main thread. The launch request carries the stream mode too,
-// so a host that cannot take the profile never holds up or fails the stream.
-void Session::sendDeviceProfile()
-{
-    {
-        QReadLocker lock(&m_Computer->lock);
-        if (!m_Computer->companion.device) return;
-    }
-
-    CompanionApi::DeviceProfile profile;
-    profile.name = QSysInfo::machineHostName();
-    profile.platform = QSysInfo::productType();
-    profile.displayWidth = m_DisplayResolution.width();
-    profile.displayHeight = m_DisplayResolution.height();
-    profile.displayRefreshHz = m_PresentationSettings.refreshRate;
-    profile.width = m_StreamConfig.width;
-    profile.height = m_StreamConfig.height;
-    profile.fps = m_StreamConfig.fps;
-    profile.bitrateKbps = m_StreamConfig.bitrate;
-    profile.hdr = m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT;
-    try {
-        NvHTTP http(m_Computer);
-        http.companionRequest("PUT", CompanionApi::DevicePath, profile.toJson(), 2000);
-    } catch (const std::exception& e) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Host did not store this device's profile: %s", e.what());
     }
 }
 
@@ -2203,8 +2170,6 @@ bool Session::startConnectionAsync()
 
     QString rtspSessionUrl;
     LaunchWarning::Warning launchWarning;
-
-    sendDeviceProfile();
 
     try {
         NvHTTP http(m_Computer);

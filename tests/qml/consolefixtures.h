@@ -171,6 +171,8 @@ class ConsoleLibrary : public QAbstractListModel {
     Q_PROPERTY(bool available MEMBER available NOTIFY supportChanged)
     Q_PROPERTY(bool installAvailable MEMBER installAvailable NOTIFY supportChanged)
     Q_PROPERTY(int homeAppId MEMBER homeAppId NOTIFY supportChanged)
+    Q_PROPERTY(bool homeIdle MEMBER homeIdle NOTIFY libraryChanged)
+    Q_PROPERTY(QString runningGame MEMBER runningGame NOTIFY libraryChanged)
     Q_PROPERTY(bool loading MEMBER loading CONSTANT)
     Q_PROPERTY(bool loaded MEMBER loaded NOTIFY libraryChanged)
     Q_PROPERTY(QString error MEMBER error NOTIFY libraryChanged)
@@ -181,9 +183,9 @@ class ConsoleLibrary : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 public:
     using QAbstractListModel::QAbstractListModel;
-    bool available = false, installAvailable = false, loading = false, loaded = false;
+    bool available = false, installAvailable = false, loading = false, loaded = false, homeIdle = false;
     int homeAppId = 0, refreshes = 0;
-    QString error, source, search;
+    QString error, source, search, runningGame;
     QVariantList collections, games;
     QStringList sources, installed;
     int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : games.size(); }
@@ -196,12 +198,13 @@ public:
     }
     Q_INVOKABLE void initialize(QObject*, const QString&) {}
     Q_INVOKABLE void refresh() { ++refreshes; }
+    Q_INVOKABLE void refreshStore() {}
     Q_INVOKABLE void install(const QString& id) {
         installed.append(id);
         const int row = indexOfGame(id);
-        auto game = games[row].toMap(); game["state"] = "queued"; games[row] = game;
+        auto game = games[row].toMap(); game["state"] = "needs-attention"; games[row] = game;
         emit dataChanged(index(row), index(row));
-        emit installAnswered(game["name"].toString(), "queued", "", "");
+        emit installAnswered(game["name"].toString(), "needs-attention", "", "");
     }
     Q_INVOKABLE QVariantMap get(int row) const { return games.value(row).toMap(); }
     Q_INVOKABLE int indexOfGame(const QString& id) const {

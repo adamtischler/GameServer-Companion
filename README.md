@@ -17,7 +17,7 @@ chosen on GameServer's start screen inside the stream, so changing games does no
 end it. Settings start as a short list in plain language; "Show advanced
 settings" opens every Moonlight option. With a GameServer host the library also
 shows Steam and GameServer collections and can install games. The two apps talk
-through the [companion API](docs/companion-api.md). A plain Sunshine host works
+through GameServer's [Home API](docs/companion-api.md). A plain Sunshine host works
 without any of it.
 
 | During a stream | Keyboard | Controller |

@@ -1,6 +1,7 @@
 #include "companionlibrary.h"
 #include "backend/computermanager.h"
 
+#include <QDebug>
 #include <QRunnable>
 #include <QThreadPool>
 #include <algorithm>
@@ -14,9 +15,9 @@ class CompanionTask : public QObject, public QRunnable
     Q_OBJECT
 public:
     CompanionTask(NvAddress address, uint16_t port, QSslCertificate certificate,
-                  QByteArray verb, QString path, QByteArray json)
+                  QByteArray verb, QString path, QByteArray json, int timeoutMs)
         : m_Address(address), m_Port(port), m_Certificate(certificate),
-          m_Verb(verb), m_Path(path), m_Json(json) {}
+          m_Verb(verb), m_Path(path), m_Json(json), m_TimeoutMs(timeoutMs) {}
 
     void run() override
     {
@@ -24,7 +25,7 @@ public:
         QString error;
         try {
             NvHTTP http(m_Address, m_Port, m_Certificate, true);
-            body = http.companionRequest(m_Verb, m_Path, m_Json, 15000);
+            body = http.companionRequest(m_Verb, m_Path, m_Json, m_TimeoutMs);
         } catch (const std::exception& e) {
             error = QString::fromUtf8(e.what());
         }
@@ -41,13 +42,14 @@ private:
     QByteArray m_Verb;
     QString m_Path;
     QByteArray m_Json;
+    int m_TimeoutMs;
 };
 
 // Things that are happening or need the user come first.
 int stateOrder(const QString& state)
 {
     if (state == "needs-attention") return 0;
-    if (state == "downloading") return 1;
+    if (state == "downloading" || state == "installing") return 1;
     if (state == "paused") return 2;
     if (state == "queued") return 3;
     return 4;
@@ -82,7 +84,7 @@ void CompanionLibrary::updateSupport()
     if (becameAvailable) refresh();
 }
 
-void CompanionLibrary::request(const QByteArray& verb, const QString& path, const QByteArray& json,
+void CompanionLibrary::request(const QByteArray& verb, const QString& path, const QByteArray& json, int timeoutMs,
                                std::function<void(QByteArray, QString)> completed)
 {
     const auto computers = m_ComputerManager ? m_ComputerManager->getComputers() : QVector<NvComputer*>();
@@ -90,7 +92,7 @@ void CompanionLibrary::request(const QByteArray& verb, const QString& path, cons
         QReadLocker lock(&computer->lock);
         if (computer->uuid != m_HostUuid) continue;
         auto* task = new CompanionTask(computer->activeAddress, computer->activeHttpsPort,
-                                       computer->serverCert, verb, path, json);
+                                       computer->serverCert, verb, path, json, timeoutMs);
         connect(task, &CompanionTask::completed, this, completed);
         QThreadPool::globalInstance()->start(task);
         return;
@@ -100,11 +102,12 @@ void CompanionLibrary::request(const QByteArray& verb, const QString& path, cons
 
 void CompanionLibrary::refresh()
 {
-    if (m_Loading || !m_Support.library) return;
-    m_Loading = true;
-    emit loadingChanged();
-    request("GET", CompanionApi::LibraryPath, {}, [this](const QByteArray& body, const QString& requestError) {
+    if (m_LibraryLoading || !m_Support.library) return;
+    m_LibraryLoading = true;
+    request("GET", CompanionApi::LibraryPath, {}, 15000, [this](const QByteArray& body, const QString& requestError) {
         QString error = requestError;
+        m_LibraryLoading = false;
+        m_HomeIdle = false;
         if (error.isEmpty()) {
             try {
                 applyLibrary(CompanionApi::parseLibrary(body));
@@ -112,53 +115,111 @@ void CompanionLibrary::refresh()
                 error = QString::fromUtf8(e.what());
             }
         }
-        m_Loading = false;
-        m_Error = error;
-        emit loadingChanged();
-    });
-}
-
-void CompanionLibrary::install(const QString& gameId)
-{
-    if (!m_Support.install || m_PendingInstalls.contains(gameId)) return;
-    const auto game = std::find_if(m_Games.cbegin(), m_Games.cend(),
-                                   [&](const QVariantMap& map) { return map.value("id") == gameId; });
-    if (game == m_Games.cend()) return;
-    const auto name = game->value("name").toString();
-    m_PendingInstalls.insert(gameId);
-    updateRows();
-    request("POST", CompanionApi::InstallPath, CompanionApi::installRequest(gameId),
-            [this, gameId, name](const QByteArray& body, const QString& error) {
-        m_PendingInstalls.remove(gameId);
-        const auto answer = QJsonDocument::fromJson(body).object();
-        const auto state = answer.value("state").toString();
-        const auto message = CompanionApi::displayText(answer.value("message"));
-        if (error.isEmpty() && !state.isEmpty()) {
-            for (auto& map : m_Games) {
-                if (map.value("id") != gameId) continue;
-                map["state"] = state;
-                map["message"] = message;
-            }
-        }
-        updateRows();
-        emit installAnswered(name, state, message, error);
-        refresh();
+        // The page keeps what it has, and the next refresh is seconds away.
+        if (!error.isEmpty()) qWarning() << "Could not refresh the GameServer library:" << error;
+        emit libraryChanged();
     });
 }
 
 void CompanionLibrary::applyLibrary(const QVariantMap& library)
 {
+    m_Collections = library.value("collections").toList();
+    m_HomeIdle = library.value("homeIdle").toBool();
+    m_RunningGame = library.value("runningGame").toString();
+    const auto providers = library.value("installProviders").toStringList();
+    if (providers == m_InstallProviders) return;
+    m_InstallProviders = providers;
+    emit supportChanged();
+}
+
+void CompanionLibrary::refreshStore()
+{
+    if (m_Loading || !installAvailable()) return;
+    m_Loading = true;
+    emit loadingChanged();
+    request("GET", CompanionApi::InstallsPath, {}, 15000, [this](const QByteArray& body, const QString& requestError) {
+        if (!requestError.isEmpty()) return finishStore(requestError);
+        try {
+            applyInstalls(CompanionApi::parseInstalls(body));
+        } catch (const std::exception& e) {
+            return finishStore(QString::fromUtf8(e.what()));
+        }
+        if (m_InstallableAge.isValid() && m_InstallableAge.elapsed() < 60000) return finishStore({});
+        request("GET", CompanionApi::InstallablePath, {}, 45000, [this](const QByteArray& body, const QString& requestError) {
+            if (!requestError.isEmpty()) return finishStore(requestError);
+            try {
+                m_Installable = CompanionApi::parseInstallable(body);
+            } catch (const std::exception& e) {
+                return finishStore(QString::fromUtf8(e.what()));
+            }
+            m_InstallableAge.start();
+            m_Loaded = true;
+            finishStore({});
+        });
+    });
+}
+
+void CompanionLibrary::applyInstalls(const QVariantList& installs)
+{
+    QSet<QString> ids;
+    for (const auto& value : installs) ids.insert(value.toMap().value("id").toString());
+    for (const auto& value : std::as_const(m_Installs)) {
+        if (ids.contains(value.toMap().value("id").toString())) continue;
+        // It finished or was cancelled, so both lists have changed.
+        m_InstallableAge.invalidate();
+        refresh();
+        break;
+    }
+    // A download the host can see no longer needs confirming.
+    m_AskedInstalls.subtract(ids);
+    m_Installs = installs;
+}
+
+void CompanionLibrary::finishStore(const QString& error)
+{
+    m_Loading = false;
+    m_Error = error;
+    updateGames();
+    emit loadingChanged();
+    emit libraryChanged();
+}
+
+void CompanionLibrary::install(const QString& gameId)
+{
+    if (!installAvailable() || m_PendingInstalls.contains(gameId)) return;
+    const auto game = std::find_if(m_Games.cbegin(), m_Games.cend(),
+                                   [&](const QVariantMap& map) { return map.value("id") == gameId; });
+    if (game == m_Games.cend()) return;
+    const auto name = game->value("name").toString();
+    const auto json = CompanionApi::installRequest(game->value("source").toString(), game->value("providerId").toString());
+    m_PendingInstalls.insert(gameId);
+    updateRows();
+    request("POST", CompanionApi::InstallPath, json, 15000, [this, gameId, name](const QByteArray& body, const QString& error) {
+        m_PendingInstalls.remove(gameId);
+        // Both stores ask on the PC where to install before they download.
+        const bool confirm = QJsonDocument::fromJson(body).object().value("confirm_on_host").toBool();
+        if (error.isEmpty() && confirm) m_AskedInstalls.insert(gameId);
+        updateGames();
+        emit installAnswered(name, confirm ? "needs-attention" : "queued", {}, error);
+        refreshStore();
+    });
+}
+
+void CompanionLibrary::updateGames()
+{
     m_Games.clear();
     m_Sources.clear();
-    const auto games = library.value("games").toList();
-    for (const auto& value : games) {
-        const auto game = value.toMap();
-        const auto state = game.value("state").toString();
-        // Unavailable games cannot be acted on, and installed ones are playable.
-        if (state == "installed" || state == "unavailable") continue;
+    QSet<QString> ids;
+    const auto all = m_Installs + m_Installable;
+    for (const auto& value : all) {
+        auto game = value.toMap();
+        const auto id = game.value("id").toString();
+        if (ids.contains(id)) continue;
+        ids.insert(id);
+        if (m_AskedInstalls.contains(id)) game["state"] = "needs-attention";
         m_Games.append(game);
         const auto source = game.value("source").toString();
-        if (!source.isEmpty() && !m_Sources.contains(source)) m_Sources.append(source);
+        if (!m_Sources.contains(source)) m_Sources.append(source);
     }
     m_Sources.sort();
     std::stable_sort(m_Games.begin(), m_Games.end(), [](const QVariantMap& a, const QVariantMap& b) {
@@ -166,14 +227,11 @@ void CompanionLibrary::applyLibrary(const QVariantMap& library)
         if (left != right) return left < right;
         return a.value("name").toString().compare(b.value("name").toString(), Qt::CaseInsensitive) < 0;
     });
-    m_Collections = library.value("collections").toList();
     if (!m_Source.isEmpty() && !m_Sources.contains(m_Source)) {
         m_Source.clear();
         emit filterChanged();
     }
-    m_Loaded = true;
     updateRows();
-    emit libraryChanged();
 }
 
 void CompanionLibrary::updateRows()

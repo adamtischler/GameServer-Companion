@@ -5,7 +5,7 @@ CONFIG += console testcase c++17
 CONFIG -= app_bundle
 # The stub computer list must be found before the real one.
 INCLUDEPATH += $$PWD/stubs $$PWD/../../app $$PWD/../../moonlight-common-c/moonlight-common-c/src
-SOURCES += $$PWD/tst_companionapi.cpp $$PWD/../../app/gui/companionlibrary.cpp $$PWD/../../app/backend/nvhttp.cpp $$PWD/../../app/backend/nvaddress.cpp $$PWD/../../app/backend/identitymanager.cpp
+SOURCES += $$PWD/tst_companionapi.cpp $$PWD/../../app/gui/companionlibrary.cpp $$PWD/../../app/backend/nvhttp.cpp $$PWD/../../app/backend/nvaddress.cpp $$PWD/../../app/backend/nvapp.cpp $$PWD/../../app/backend/identitymanager.cpp
 HEADERS += $$PWD/../../app/backend/nvhttp.h $$PWD/../../app/backend/companionapi.h $$PWD/../../app/gui/companionlibrary.h \
     $$PWD/stubs/backend/computermanager.h $$PWD/../power/tlsfixture.h
 win32 {

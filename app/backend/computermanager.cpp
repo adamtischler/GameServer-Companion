@@ -52,6 +52,37 @@ private:
         return true;
     }
 
+    void addLibraryApps(NvHTTP& http, QVector<NvApp>& appList)
+    {
+        CompanionApi::Support support;
+        QVector<NvApp> knownApps;
+        {
+            QReadLocker lock(&m_Computer->lock);
+            support = m_Computer->companion;
+            knownApps = m_Computer->appList;
+        }
+        if (!support.library) return;
+        try {
+            const auto library = CompanionApi::parseLibrary(
+                http.companionRequest("GET", CompanionApi::LibraryPath, {}, 5000));
+            CompanionApi::addLibraryApps(appList, library, support.homeAppId);
+        } catch (const std::exception& e) {
+            // Games must not vanish from the page because one request failed.
+            qWarning() << "Could not read the GameServer library:" << e.what();
+            CompanionApi::addLibraryApps(appList, {}, support.homeAppId);
+            for (const auto& known : std::as_const(knownApps)) {
+                const bool listed = std::any_of(appList.cbegin(), appList.cend(),
+                                                [&](const NvApp& app) { return app.id == known.id; });
+                if (!listed) appList.append(known);
+            }
+        }
+        // The stored list is sorted, and comparing it with an unsorted one would
+        // report a change on every poll.
+        std::stable_sort(appList.begin(), appList.end(), [](const NvApp& a, const NvApp& b) {
+            return a.name.toLower() < b.name.toLower();
+        });
+    }
+
     bool updateAppList(QNetworkAccessManager* nam, bool& changed)
     {
         NvHTTP http(m_Computer, nam);
@@ -60,6 +91,7 @@ private:
 
         try {
             appList = http.getAppList();
+            addLibraryApps(http, appList);
         } catch (...) {
             QWriteLocker lock(&m_Computer->lock);
             changed = !m_Computer->appListFetchCompleted || !m_Computer->appListFetchFailed;

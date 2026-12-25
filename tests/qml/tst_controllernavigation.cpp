@@ -391,9 +391,9 @@ private slots:
         snap(root, "install");
         press(SDL_CONTROLLER_BUTTON_A);
         QCOMPARE(library->installed, QStringList{"steam:20"});
-        QTRY_VERIFY(root->findChild<QObject*>("installNotice")->property("text").toString().startsWith("Celeste will install on Gaming PC"));
-        press(SDL_CONTROLLER_BUTTON_A);
-        QCOMPARE(library->installed.size(), 1);
+        QTRY_VERIFY(root->findChild<QObject*>("installNotice")->property("text").toString().startsWith("Celeste: Almost there. Connect to choose where it goes on Gaming PC"));
+        // It can be asked for again if the store was closed on the PC.
+        QTRY_COMPARE(install->property("primaryVerb").toString(), QString("Try again"));
         press(SDL_CONTROLLER_BUTTON_B);
         QTRY_VERIFY(shelf->isVisible());
         apps->launchSession = nullptr;
@@ -449,9 +449,19 @@ private slots:
         auto* library = qobject_cast<ConsoleLibrary*>(page->property("library").value<QObject*>()); QVERIFY(library);
         apps->runningAppId = 5; library->homeAppId = 5; emit library->supportChanged();
         shelf->setProperty("currentIndex", 1);
+        auto* dialog = root->findChild<QObject*>("quitRunningGameDialog"); QVERIFY(dialog);
+        // A game opened from the start screen may have unsaved progress.
+        library->runningGame = "Hades"; emit library->libraryChanged();
+        press(SDL_CONTROLLER_BUTTON_A);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(dialog->property("text").toString().contains("Hades"));
+        QCOMPARE(apps->quitRequests, 0);
+        press(SDL_CONTROLLER_BUTTON_B);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(shelf->hasActiveFocus());
+        library->homeIdle = true; library->runningGame.clear(); emit library->libraryChanged();
         press(SDL_CONTROLLER_BUTTON_A);
         QTRY_COMPARE(apps->quitRequests, 1);
-        auto* dialog = root->findChild<QObject*>("quitRunningGameDialog"); QVERIFY(dialog);
         QVERIFY(!dialog->property("visible").toBool());
         prefs->uiLastHostUuid.clear();
     }

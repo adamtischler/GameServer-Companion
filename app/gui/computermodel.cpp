@@ -105,7 +105,7 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
                tr("HTTPS Port: %1").arg(computer->state == NvComputer::CS_ONLINE ? QString::number(computer->activeHttpsPort) : tr("Unknown"));
     }
     case HasStartScreenRole:
-        return computer->companion.home;
+        return computer->companion.home();
     case RunningAppRole: {
         if (computer->currentGameId == 0) return QString();
         const auto app = startApp(computer);
@@ -164,7 +164,7 @@ NvApp ComputerModel::startApp(const NvComputer* computer)
         return app;
     };
     if (computer->currentGameId != 0) return withId(computer->currentGameId);
-    if (computer->companion.home) return withId(computer->companion.homeAppId);
+    if (computer->companion.home()) return withId(computer->companion.homeAppId);
     for (const auto& app : computer->appList) if (app.directLaunch) return app;
     for (const auto* name : {"Desktop", "Steam Big Picture"}) {
         for (const auto& app : computer->appList)

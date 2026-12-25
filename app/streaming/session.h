@@ -361,10 +361,6 @@ private:
     QString m_Notice;
     std::chrono::steady_clock::time_point m_NoticeExpiresAt;
     void updateNotice();
-
-    // Taken from the display selected for the stream; zero if unknown.
-    QSize m_DisplayResolution;
-    void sendDeviceProfile();
     bool m_ShouldExit;
 
     bool m_AsyncConnectionSuccess;

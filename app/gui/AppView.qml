@@ -146,8 +146,9 @@ FocusScope {
         if (row < 0) return
         var runningId = appModel.getRunningAppId()
         if (runningId !== 0 && runningId !== selectedApp.appid) {
-            // GameServer's start screen has nothing to lose.
-            if (runningId === library.homeAppId) quitAppDialog.replaceApp(runningId, selectedApp.appid)
+            // The start screen has nothing to lose, but a game opened from it
+            // does, and the PC reports both as the same session.
+            if (runningId === library.homeAppId && library.homeIdle) quitAppDialog.replaceApp(runningId, selectedApp.appid)
             else quitAppDialog.openFor(runningId, selectedApp.appid)
             return
         }
@@ -598,7 +599,7 @@ FocusScope {
         function openFor(runningId, nextId) {
             runningAppId = runningId
             nextAppId = nextId
-            appName = appModel.getRunningAppName()
+            appName = runningId === appPage.library.homeAppId && appPage.library.runningGame || appModel.getRunningAppName()
             open()
         }
         function replaceApp(runningId, nextId) {

@@ -385,12 +385,10 @@ timestamp on a 2.156 ms grid (capture 20260922-195738 deep trace), while 1000 Hz
 bounds that to 1 ms. Vibeshine also refines stamps from the game's DXGI Present
 events at send time. This is host behavior the client only requests.
 
-When the host advertises the `device` feature of the
-[companion API](docs/companion-api.md), `Session::sendDeviceProfile` sends the
-negotiated dimensions, FPS, bitrate, HDR choice and native display mode on the
-connection thread before `/launch` or `/resume`. It has a 2 second limit and its
-failure is only logged. It can therefore delay a launch, never a running stream,
-and it changes no value in `STREAM_CONFIGURATION`.
+A GameServer host keeps the launched dimensions, FPS and HDR choice for games the
+user switches to on its start screen, so one RTSP session can show several games.
+The client is not told about a switch; see
+[companion-api.md](docs/companion-api.md).
 
 The client source proves which values it sends and how it interprets the
 response. It does not prove how a particular Sunshine/GFE version captures,

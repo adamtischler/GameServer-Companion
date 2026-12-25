@@ -25,7 +25,7 @@ FocusScope {
     }
     function canInstall(game) {
         return !!game && !!library && library.installAvailable &&
-               (game.state === "available" || game.state === "paused" || game.state === "needs-attention")
+               (game.state === "available" || game.state === "needs-attention")
     }
     function sizeText(bytes) {
         return bytes >= 1e9 ? qsTr("%1 GB").arg((bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
@@ -34,8 +34,9 @@ FocusScope {
         if (state === "requesting") return qsTr("Asking the PC to install…")
         if (state === "queued") return qsTr("Waiting to download")
         if (state === "downloading") return progress >= 0 ? qsTr("Downloading, %1%").arg(Math.floor(progress * 100)) : qsTr("Downloading")
-        if (state === "paused") return message || qsTr("Download paused")
-        if (state === "needs-attention") return message || qsTr("Needs you to confirm something on the PC")
+        if (state === "installing") return qsTr("Installing")
+        if (state === "paused") return message || qsTr("Paused in Steam")
+        if (state === "needs-attention") return message || qsTr("Confirm it on the PC")
         return sizeBytes > 0 ? sizeText(sizeBytes) : ""
     }
     function install() {
@@ -53,14 +54,14 @@ FocusScope {
         else filterRow.forceActiveFocus()
     }
 
-    StackView.onActivated: { SdlGamepadKeyNavigation.setUiNavMode(false); library.refresh(); focusList() }
+    StackView.onActivated: { SdlGamepadKeyNavigation.setUiNavMode(false); library.refreshStore(); focusList() }
     StackView.onDeactivating: { library.search = ""; library.source = "" }
-    Timer { interval: 5000; repeat: true; running: page.visible && !!page.library; onTriggered: page.library.refresh() }
+    Timer { interval: 5000; repeat: true; running: page.visible && !!page.library; onTriggered: page.library.refreshStore() }
     Connections {
         target: page.library
         function onInstallAnswered(name, state, message, error) {
             page.notice = error ? qsTr("%1: %2").arg(name).arg(error) :
-                state === "needs-attention" ? qsTr("%1: %2").arg(name).arg(message || qsTr("Confirm the install on the PC. Connect to see it.")) :
+                state === "needs-attention" ? qsTr("%1: %2").arg(name).arg(message || qsTr("Almost there. Connect to choose where it goes on %1.").arg(page.hostName)) :
                 qsTr("%1 will install on %2. You can leave this page.").arg(name).arg(page.hostName)
         }
     }
