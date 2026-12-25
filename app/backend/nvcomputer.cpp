@@ -182,6 +182,8 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
 
     this->sleepActionSupportedAndAllowed = PowerActions::advertised(serverInfo);
 
+    this->companion = CompanionApi::fromServerInfo(serverInfo);
+
     const auto limiter = FrameLimiterCapabilities::fromServerInfo(serverInfo);
     this->frameLimiterSupported = limiter.supported;
     this->frameLimiterEnabled = limiter.enabled;
@@ -591,6 +593,7 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(pyrowaveCalibrationSupported);
     ASSIGN_IF_CHANGED(pyrowaveCompressionVersion);
     ASSIGN_IF_CHANGED(sleepActionSupportedAndAllowed);
+    ASSIGN_IF_CHANGED(companion);
     ASSIGN_IF_CHANGED(frameLimiterSupported);
     ASSIGN_IF_CHANGED(frameLimiterEnabled);
     ASSIGN_IF_CHANGED(virtualDisplayFrameLimiterEnabled);

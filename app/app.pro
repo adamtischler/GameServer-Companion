@@ -226,6 +226,7 @@ SOURCES += \
     gui/computermodel.cpp \
     gui/appmodel.cpp \
     gui/recentappsmodel.cpp \
+    gui/companionlibrary.cpp \
     streaming/bandwidth.cpp \
     streaming/streamutils.cpp \
     backend/autoupdatechecker.cpp \
@@ -267,6 +268,7 @@ HEADERS += \
     backend/framelimitercapabilities.h \
     backend/nvhttp.h \
     backend/poweractions.h \
+    backend/companionapi.h \
     backend/launchwarning.h \
     backend/pyrowaveudpprobe.h \
     backend/nvpairingmanager.h \
@@ -300,6 +302,7 @@ HEADERS += \
     gui/onlinecomputerentries.h \
     gui/appmodel.h \
     gui/recentappsmodel.h \
+    gui/companionlibrary.h \
     streaming/video/decoder.h \
     streaming/vrrratepolicy.h \
     streaming/bandwidth.h \

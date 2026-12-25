@@ -1,6 +1,7 @@
 #include "nvcomputer.h"
 #include "pyrowaveudpprobe.h"
 #include "poweractions.h"
+#include "companionapi.h"
 #include <Limelight.h>
 
 #include <QDebug>
@@ -643,6 +644,65 @@ void NvHTTP::requestHostSleep()
     delete action;
     if (actionStatus != 202 || !PowerActions::accepted(acceptanceXml))
         throw std::runtime_error("The host did not acknowledge sleep acceptance. Confirm again before another attempt.");
+}
+
+QByteArray NvHTTP::companionRequest(const QByteArray& verb, const QString& path,
+                                    const QByteArray& json, int timeoutMs)
+{
+    const auto pairedServerCert = m_ServerCert;
+    if (pairedServerCert.isNull()) throw std::runtime_error("Pair with this PC first.");
+
+    QUrl url(m_BaseUrlHttps);
+    url.setPath("/" + path);
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+#endif
+    if (verb != "GET") request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setSslConfiguration(IdentityManager::get()->getSslConfig());
+
+    // As with power requests, a fresh manager means the first connection is ours
+    // to check, and a second one would be Qt replaying the request.
+    QNetworkAccessManager network;
+    network.setProxy(QNetworkProxy::NoProxy);
+    bool peerVerified = false;
+    bool connected = false;
+    connect(&network, &QNetworkAccessManager::encrypted, &network, [&](QNetworkReply* reply) {
+        if (connected) { peerVerified = false; reply->abort(); return; }
+        connected = true;
+        peerVerified = reply->sslConfiguration().peerCertificate() == pairedServerCert;
+        if (!peerVerified) reply->abort();
+    });
+    connect(&network, &QNetworkAccessManager::sslErrors, &network,
+            [&](QNetworkReply* reply, const QList<QSslError>& errors) {
+        if (reply->sslConfiguration().peerCertificate() != pairedServerCert) return;
+        for (const auto& error : errors) if (error.certificate() != pairedServerCert) return;
+        reply->ignoreSslErrors(errors);
+    });
+
+    QScopedPointer<QNetworkReply> reply(verb == "GET" ? network.get(request) :
+                                        network.sendCustomRequest(request, verb, json));
+    QEventLoop loop;
+    connect(reply.data(), &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    connect(reply.data(), &QNetworkReply::downloadProgress, &loop, [&](qint64 received, qint64) {
+        if (received > CompanionApi::MaxResponseBytes) reply->abort();
+    });
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &loop, &QEventLoop::quit);
+    QTimer::singleShot(timeoutMs, &loop, &QEventLoop::quit);
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    if (!reply->isFinished()) reply->abort();
+
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (!peerVerified || status == 0)
+        throw QtNetworkReplyException(reply->error(), tr("Could not reach this PC."));
+    const auto body = reply->readAll();
+    if (status < 200 || status >= 300)
+        throw GfeHttpResponseException(status,
+            CompanionApi::errorSentence(status, body, tr("This PC could not do that.")));
+    if (reply->error() != QNetworkReply::NoError)
+        throw QtNetworkReplyException(reply->error(), tr("Could not reach this PC."));
+    return body;
 }
 
 QString

@@ -104,6 +104,13 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
                tr("Running Game ID: %1").arg(computer->state == NvComputer::CS_ONLINE ? QString::number(computer->currentGameId) : tr("Unknown")) + '\n' +
                tr("HTTPS Port: %1").arg(computer->state == NvComputer::CS_ONLINE ? QString::number(computer->activeHttpsPort) : tr("Unknown"));
     }
+    case HasStartScreenRole:
+        return computer->companion.home;
+    case RunningAppRole: {
+        if (computer->currentGameId == 0) return QString();
+        const auto app = startApp(computer);
+        return app.name;
+    }
     default:
         return QVariant();
     }
@@ -139,8 +146,63 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
     names[StatusUnknownRole] = "statusUnknown";
     names[ServerSupportedRole] = "serverSupported";
     names[DetailsRole] = "details";
+    names[HasStartScreenRole] = "hasStartScreen";
+    names[RunningAppRole] = "runningApp";
 
     return names;
+}
+
+NvApp ComputerModel::startApp(const NvComputer* computer)
+{
+    const auto withId = [computer](int id) {
+        for (const auto& app : computer->appList) if (app.id == id) return app;
+        // The start screen may be left out of the app list, and a running app
+        // may be newer than our copy of it. The host only needs the ID.
+        NvApp app;
+        app.id = id;
+        app.name = id == computer->companion.homeAppId ? QStringLiteral("GameServer") : computer->name;
+        return app;
+    };
+    if (computer->currentGameId != 0) return withId(computer->currentGameId);
+    if (computer->companion.home) return withId(computer->companion.homeAppId);
+    for (const auto& app : computer->appList) if (app.directLaunch) return app;
+    for (const auto* name : {"Desktop", "Steam Big Picture"}) {
+        for (const auto& app : computer->appList)
+            if (app.name.compare(QLatin1String(name), Qt::CaseInsensitive) == 0) return app;
+    }
+    return {};
+}
+
+QVariantMap ComputerModel::startTarget(int computerIndex) const
+{
+    if (computerIndex < 0 || computerIndex >= m_Computers.count()) return {};
+    const auto* computer = m_Computers[computerIndex];
+    QReadLocker lock(&computer->lock);
+    if (computer->state != NvComputer::CS_ONLINE || computer->pairState != NvComputer::PS_PAIRED ||
+        !computer->isSupportedServerVersion) return {};
+    const auto app = startApp(computer);
+    if (app.id == 0) return {};
+    return {{"appId", app.id}, {"name", app.name}, {"resume", computer->currentGameId != 0}};
+}
+
+Session* ComputerModel::createStartSession(int computerIndex)
+{
+    if (startTarget(computerIndex).isEmpty()) return nullptr;
+    auto* computer = m_Computers[computerIndex];
+    QReadLocker lock(&computer->lock);
+    auto app = startApp(computer);
+    const auto uuid = computer->uuid;
+    const bool isStartScreen = app.id == computer->companion.homeAppId;
+    lock.unlock();
+
+    auto* session = new Session(computer, app);
+    if (!isStartScreen) {
+        auto* preferences = StreamingPreferences::get();
+        connect(session, &Session::connectionStarted, preferences, [preferences, uuid, appId = app.id]() {
+            preferences->recordUiPlay(uuid, appId);
+        });
+    }
+    return session;
 }
 
 Session* ComputerModel::createSessionForCurrentGame(int computerIndex)

@@ -178,6 +178,12 @@ public:
     // Call only after explicit user confirmation. Exactly one GET and one POST; no retries.
     void requestHostSleep();
 
+    // One request to a GameServer extension over HTTPS pinned to the paired
+    // certificate. Follows no redirects and never replays a POST or PUT.
+    // Returns the body of a 2xx response; throws with the host's explanation.
+    QByteArray companionRequest(const QByteArray& verb, const QString& path,
+                                const QByteArray& json, int timeoutMs);
+
     void
     quitApp();
 

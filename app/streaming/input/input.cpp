@@ -145,6 +145,16 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SpecialKeyCombos[KeyComboToggleTimingGraph].scanCode = SDL_SCANCODE_F;
     m_SpecialKeyCombos[KeyComboToggleTimingGraph].enabled = true;
 
+    m_SpecialKeyCombos[KeyComboHostMenu].keyCombo = KeyComboHostMenu;
+    m_SpecialKeyCombos[KeyComboHostMenu].keyCode = SDLK_h;
+    m_SpecialKeyCombos[KeyComboHostMenu].scanCode = SDL_SCANCODE_H;
+    m_SpecialKeyCombos[KeyComboHostMenu].enabled = true;
+
+    m_SpecialKeyCombos[KeyComboGameBar].keyCombo = KeyComboGameBar;
+    m_SpecialKeyCombos[KeyComboGameBar].keyCode = SDLK_g;
+    m_SpecialKeyCombos[KeyComboGameBar].scanCode = SDL_SCANCODE_G;
+    m_SpecialKeyCombos[KeyComboGameBar].enabled = true;
+
     m_OldIgnoreDevices = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES);
     m_OldIgnoreDevicesExcept = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
 

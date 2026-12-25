@@ -412,6 +412,22 @@ void SdlInputHandler::handleControllerButtonEvent(SDL_ControllerButtonEvent* eve
         return;
     }
 
+    // Handle Select+L1+R1+A as the host menu combo and Select+L1+R1+B as Xbox Game Bar
+    if (state->buttons == (BACK_FLAG | LB_FLAG | RB_FLAG | A_FLAG) ||
+            state->buttons == (BACK_FLAG | LB_FLAG | RB_FLAG | B_FLAG)) {
+        const bool hostMenu = state->buttons & A_FLAG;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected %s gamepad combo", hostMenu ? "host menu" : "Xbox Game Bar");
+
+        // Clear buttons down on this gamepad first, so that what opens does not
+        // take the held buttons as its own input
+        LiSendMultiControllerEvent(state->index, m_GamepadMask,
+                                   0, 0, 0, 0, 0, 0, 0);
+        if (hostMenu) openHostMenu();
+        else openGameBar();
+        return;
+    }
+
     // Only send the gamepad state to the host if it's not in mouse emulation mode
     if (state->mouseEmulationTimer == 0) {
         sendGamepadState(state);
