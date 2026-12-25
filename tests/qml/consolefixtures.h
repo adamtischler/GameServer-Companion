@@ -2,6 +2,7 @@
 #include <QAbstractListModel>
 #include <QUrl>
 #include <QTimer>
+#include <QVariantMap>
 
 // Deterministic host/app boundaries for exercising the production QML shell.
 // These fixtures never perform network, power, pairing, or streaming operations.
@@ -49,7 +50,8 @@ public:
     QHash<int,QByteArray> roleNames() const override {
         return {{Qt::UserRole,"name"},{Qt::UserRole+1,"online"},{Qt::UserRole+2,"paired"},
             {Qt::UserRole+3,"busy"},{Qt::UserRole+4,"wakeable"},{Qt::UserRole+5,"statusUnknown"},
-            {Qt::UserRole+6,"serverSupported"},{Qt::UserRole+7,"details"}};
+            {Qt::UserRole+6,"serverSupported"},{Qt::UserRole+7,"details"},
+            {Qt::UserRole+8,"hasStartScreen"},{Qt::UserRole+9,"runningApp"}};
     }
     QVariant data(const QModelIndex& index, int role) const override {
         return get(index.row()).value(QString::fromUtf8(roleNames().value(role)));
@@ -58,8 +60,19 @@ public:
         if (row<0 || row>=hostCount) return {};
         return {{"name",row ? "Living Room PC" : "Gaming PC"},{"uuid",row ? "host-two" : "host-one"},
             {"online",row==0},{"paired",true},{"busy",false},{"wakeable",true},
-            {"statusUnknown",false},{"serverSupported",true},{"details","Test host"}};
+            {"statusUnknown",false},{"serverSupported",true},{"details","Test host"},
+            {"hasStartScreen",hasStartScreen},{"runningApp",""}};
     }
+    // What Connect starts on an online PC. Empty means only the library can.
+    inline static QVariantMap target;
+    inline static bool hasStartScreen = false;
+    inline static ConsoleSession* startSession = nullptr;
+    inline static QList<int> startedRows;
+    Q_INVOKABLE QVariantMap startTarget(int row) const {
+        const auto host = get(row);
+        return host.value("online").toBool() && host.value("paired").toBool() ? target : QVariantMap{};
+    }
+    Q_INVOKABLE ConsoleSession* createStartSession(int row) { startedRows.append(row); return startSession; }
     Q_INVOKABLE void initialize(QObject*) {}
     Q_INVOKABLE QString uuidAt(int row) const { return get(row).value("uuid").toString(); }
     Q_INVOKABLE int indexOfUuid(const QString& uuid) const { return uuid=="host-one" ? 0 : uuid=="host-two" ? 1 : -1; }
@@ -149,4 +162,62 @@ signals:
     void artworkAvailable(int appId, const QUrl& image);
     void computerLost();
     void hostSleepCompleted(QString error);
+};
+
+// The library page's view of GameServer. The real model talks to the host; this
+// one is filled by tests through applyLibrary(), which has the same shape.
+class ConsoleLibrary : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(bool available MEMBER available NOTIFY supportChanged)
+    Q_PROPERTY(bool installAvailable MEMBER installAvailable NOTIFY supportChanged)
+    Q_PROPERTY(int homeAppId MEMBER homeAppId NOTIFY supportChanged)
+    Q_PROPERTY(bool loading MEMBER loading CONSTANT)
+    Q_PROPERTY(bool loaded MEMBER loaded NOTIFY libraryChanged)
+    Q_PROPERTY(QString error MEMBER error NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantList collections MEMBER collections NOTIFY libraryChanged)
+    Q_PROPERTY(QStringList sources MEMBER sources NOTIFY libraryChanged)
+    Q_PROPERTY(QString source MEMBER source NOTIFY filterChanged)
+    Q_PROPERTY(QString search MEMBER search NOTIFY filterChanged)
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+public:
+    using QAbstractListModel::QAbstractListModel;
+    bool available = false, installAvailable = false, loading = false, loaded = false;
+    int homeAppId = 0, refreshes = 0;
+    QString error, source, search;
+    QVariantList collections, games;
+    QStringList sources, installed;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : games.size(); }
+    QHash<int,QByteArray> roleNames() const override {
+        return {{Qt::UserRole,"gameId"},{Qt::UserRole+1,"name"},{Qt::UserRole+2,"source"},{Qt::UserRole+3,"state"},
+            {Qt::UserRole+4,"progress"},{Qt::UserRole+5,"sizeBytes"},{Qt::UserRole+6,"message"}};
+    }
+    QVariant data(const QModelIndex& index, int role) const override {
+        return get(index.row()).value(role == Qt::UserRole ? "id" : QString::fromUtf8(roleNames().value(role)));
+    }
+    Q_INVOKABLE void initialize(QObject*, const QString&) {}
+    Q_INVOKABLE void refresh() { ++refreshes; }
+    Q_INVOKABLE void install(const QString& id) {
+        installed.append(id);
+        const int row = indexOfGame(id);
+        auto game = games[row].toMap(); game["state"] = "queued"; games[row] = game;
+        emit dataChanged(index(row), index(row));
+        emit installAnswered(game["name"].toString(), "queued", "", "");
+    }
+    Q_INVOKABLE QVariantMap get(int row) const { return games.value(row).toMap(); }
+    Q_INVOKABLE int indexOfGame(const QString& id) const {
+        for (int i = 0; i < games.size(); ++i) if (games[i].toMap()["id"] == id) return i;
+        return -1;
+    }
+    void applyLibrary(const QVariantList& newCollections, const QVariantList& newGames) {
+        beginResetModel(); games = newGames; endResetModel();
+        available = installAvailable = loaded = true;
+        collections = newCollections; sources = QStringList{"steam", "xbox"};
+        emit supportChanged(); emit libraryChanged(); emit countChanged();
+    }
+signals:
+    void supportChanged();
+    void libraryChanged();
+    void filterChanged();
+    void countChanged();
+    void installAnswered(QString name, QString state, QString message, QString error);
 };

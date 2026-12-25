@@ -7,6 +7,8 @@ contains(CONFIG, tests) {
     powerActions.file = $$PWD/power/poweractions.pro
     powerActionView.file = $$PWD/power/poweractionview.pro
     SUBDIRS += powerActions powerActionView
+    companionApi.file = $$PWD/companion/companionapi.pro
+    SUBDIRS += companionApi
     launchWarning.file = $$PWD/backend/launchwarning.pro
     SUBDIRS += launchWarning
     SUBDIRS += updates

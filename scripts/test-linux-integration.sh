@@ -31,6 +31,9 @@ run_suite vrr/performancestats tst_performancestats
 run_suite vrr/captureclock tst_captureclock
 run_suite vrr/overlay tst_overlay
 run_suite input/tolerance tst_toleranceinput
+run_suite companion/companionapi tst_companionapi
+run_suite power/poweractions tst_poweractions
+run_suite power/poweractionview tst_poweractionview
 run_suite qml/calibration-hosts tst_calibrationhosts
 run_suite qml/controller-navigation tst_controllernavigation
 run_suite pyrowave/udpaddress tst_pyrowaveudpaddress
